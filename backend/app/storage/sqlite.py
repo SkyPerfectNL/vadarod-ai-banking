@@ -929,25 +929,32 @@ class SQLiteStore:
         self,
         *,
         session_id: str | None = None,
+        client_id: str | None = None,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         if not 1 <= limit <= 500:
             raise ValueError("Audit limit must be between 1 and 500.")
+        if client_id is not None:
+            clauses = ["s.client_id = ?"]
+            values: list[Any] = [client_id]
+            if session_id is not None:
+                clauses.append("a.session_id = ?")
+                values.append(session_id)
+            values.append(limit)
+            query = (
+                "SELECT a.* FROM audit_events a "
+                "JOIN sessions s ON s.session_id = a.session_id "
+                f"WHERE {' AND '.join(clauses)} "
+                "ORDER BY a.timestamp DESC LIMIT ?"
+            )
+        elif session_id is not None:
+            query = "SELECT * FROM audit_events WHERE session_id = ? ORDER BY timestamp DESC LIMIT ?"
+            values = [session_id, limit]
+        else:
+            query = "SELECT * FROM audit_events ORDER BY timestamp DESC LIMIT ?"
+            values = [limit]
         with self._lock:
-            if session_id is None:
-                rows = self._connection.execute(
-                    "SELECT * FROM audit_events ORDER BY timestamp DESC LIMIT ?",
-                    (limit,),
-                ).fetchall()
-            else:
-                rows = self._connection.execute(
-                    """
-                    SELECT * FROM audit_events
-                    WHERE session_id = ?
-                    ORDER BY timestamp DESC LIMIT ?
-                    """,
-                    (session_id, limit),
-                ).fetchall()
+            rows = self._connection.execute(query, values).fetchall()
         return [self._audit_from_row(row) for row in rows]
 
     def _insert_audit(
