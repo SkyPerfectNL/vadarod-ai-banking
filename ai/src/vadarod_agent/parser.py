@@ -9,7 +9,7 @@ from .slots import SlotExtractor
 
 
 _NEGATIVE_AMOUNT_PATTERN = re.compile(
-    r"(?<![\\w/])-\\s*(?:\\d{1,3}(?:[ \\u00a0]\\d{3})+|\\d+)(?:[,.]\\d{1,2})?"
+    r"(?<![\w/])-\s*(?:\d{1,3}(?:[ \u00a0]\d{3})+|\d+)(?:[,.]\d{1,2})?"
 )
 
 
