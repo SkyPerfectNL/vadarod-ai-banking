@@ -18,7 +18,7 @@ class ToolRegistryError(ValueError):
 
 
 _FILTER_FIELDS = frozenset(
-    {"counterparty", "amount", "currency", "period", "account", "purpose"}
+    {"counterparty", "exclude_counterparty", "amount", "currency", "period", "account", "purpose", "latest_only"}
 )
 
 
@@ -212,9 +212,12 @@ class ToolRegistry:
                 f"Unsupported search filters: {', '.join(sorted(extra))}"
             )
 
-        for field_name in ("counterparty", "period", "account", "purpose"):
+        for field_name in ("counterparty", "exclude_counterparty", "period", "account", "purpose"):
             if field_name in filters:
                 cls._require_text(filters[field_name], field_name)
+
+        if "latest_only" in filters and type(filters["latest_only"]) is not bool:
+            raise ToolRegistryError("latest_only must be a boolean")
 
         if "amount" in filters:
             try:
