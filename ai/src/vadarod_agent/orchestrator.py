@@ -1,11 +1,12 @@
-"""Deterministic first-stage agent orchestration.
+"""Deterministic orchestration with optional LLM-assisted understanding.
 
-This layer plans one safe internal tool call. It does not execute tools and does
-not know organiser API paths or payloads; those belong to Backend adapters.
+The LLM may classify a message and extract candidate slots. Only this Python
+orchestrator chooses an allow-listed tool; Backend remains the policy boundary.
 """
 from __future__ import annotations
 
 from .context import AgentContextManager
+from .llm import LLMProvider, LLMProviderError, OpenAIResponsesProvider
 from .models import (
     AgentAction,
     AgentContext,
@@ -20,23 +21,45 @@ from .parser import AgentParser
 
 
 class AgentOrchestrator:
-    """Convert one user turn into clarification, a tool call, or a safe reply."""
+    """Convert one user turn into clarification, a safe tool call, or a reply."""
 
     def __init__(
         self,
         parser: AgentParser | None = None,
         context_manager: AgentContextManager | None = None,
+        llm_provider: LLMProvider | None = None,
     ) -> None:
         self._parser = parser or AgentParser()
         self._context_manager = context_manager or AgentContextManager()
+        self._llm_provider = llm_provider
+
+    @classmethod
+    def from_env(cls) -> "AgentOrchestrator":
+        """Build an orchestrator using OPENAI_API_KEY when it is configured."""
+        return cls(llm_provider=OpenAIResponsesProvider.from_env())
 
     def plan(self, payload: AgentInput) -> tuple[AgentResponse, AgentContext]:
-        """Return the response and context snapshot for the host Backend to persist.
+        """Synchronous deterministic path, kept for tests and offline fallback."""
+        return self._plan_parsed(payload, self._parser.parse(payload))
 
-        The emitted tool names are internal normalized names, not organiser API
-        endpoints. Backend must validate arguments and enforce authorization.
-        """
-        parsed = self._parser.parse(payload)
+    async def plan_async(self, payload: AgentInput) -> tuple[AgentResponse, AgentContext]:
+        """Use the configured LLM, falling back to deterministic parsing on failure."""
+        if self._llm_provider is None:
+            return self.plan(payload)
+
+        try:
+            model_result = await self._llm_provider.understand(payload.message)
+            parsed = self._parser.merge_model_output(model_result, payload.message)
+        except LLMProviderError:
+            parsed = self._parser.parse(payload)
+
+        return self._plan_parsed(payload, parsed)
+
+    def _plan_parsed(
+        self,
+        payload: AgentInput,
+        parsed,
+    ) -> tuple[AgentResponse, AgentContext]:
         context = self._context_manager.update(payload.context, parsed, payload.message)
         intent = context.active_intent or AgentIntent.UNKNOWN
         slots = context.collected_slots
