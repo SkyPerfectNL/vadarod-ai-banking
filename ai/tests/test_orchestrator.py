@@ -74,9 +74,10 @@ def test_new_explicit_intent_does_not_reuse_previous_intent_slots() -> None:
 def test_forecast_requires_account_and_period_before_backend_read() -> None:
     orchestrator = AgentOrchestrator()
 
-    first_response, first_context = orchestrator.plan(_input("Прогноз на последний месяц"))
+    first_response, first_context = orchestrator.plan(_input("Построй финансовый прогноз"))
     assert first_response.status is AgentStatus.NEEDS_CLARIFICATION
     assert first_context.pending_field == "account"
+    assert first_context.collected_slots.period is None
 
     second_response, second_context = orchestrator.plan(
         _input("Основной счёт", first_context)
