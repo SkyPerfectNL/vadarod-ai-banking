@@ -15,6 +15,7 @@ from vadarod_agent import AgentContext, AgentInput, AgentOrchestrator
 from vadarod_agent.models import AgentStatus
 
 from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter\nfrom app.banking.http_adapter import BankingMockHttpAdapter
+from app.core.identity import get_authenticated_client_id, require_resource_owner
 from app.storage.sqlite import (
     PaymentExpired,
     SQLiteStore,
@@ -31,8 +32,11 @@ app.state.store = SQLiteStore.from_database_url(
     os.getenv("DATABASE_URL", "sqlite:///./vadarod.db")
 )
 app.state.orchestrator = AgentOrchestrator.from_env()
-# Real organiser endpoints stay disabled until their official contract is verified.
-app.state.tool_executor = ToolExecutor(UnavailableBankingAdapter())
+try:
+    app.state.banking_adapter = BankingMockHttpAdapter.from_env()
+except (KeyError, ValueError):
+    app.state.banking_adapter = UnavailableBankingAdapter()
+app.state.tool_executor = ToolExecutor(app.state.banking_adapter, store=app.state.store)
 app.add_middleware(RequestIdMiddleware)
 app.add_middleware(
     CORSMiddleware,
@@ -293,6 +297,8 @@ async def chat(payload: ChatRequest, request: Request):
             tool_call,
             intent=agent_response.intent,
             client_id=payload.client_id,
+            session_id=payload.session_id,
+            request_id=request_id,
         )
         if result.success:
             items = (result.data or {}).get("items", [])
