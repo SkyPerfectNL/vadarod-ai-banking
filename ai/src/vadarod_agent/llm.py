@@ -64,8 +64,9 @@ Supported intents:
 
 Extract only values explicitly present in the user's message. Do not invent a
 counterparty, account, date, period, amount, currency, or purpose. Use null when
-absent or ambiguous. Keep period wording as the user wrote it. Amount must be a
-plain decimal string (for example "1250.50"), without grouping separators.
+absent or ambiguous. Keep period wording as the user wrote it. Amount may be
+extracted without a currency; return its value as a plain decimal string (for
+example "1250.50") and set currency to null unless the currency is explicit.
 Do not infer a currency from the generic word "рубли". Currency must be an
 explicit ISO code or an unambiguous symbol/word (BYN, EUR, USD). Do not treat
 a negative amount as a positive amount. For negative or malformed amounts, use
@@ -220,10 +221,21 @@ class OpenAIResponsesProvider:
         if isinstance(direct_text, str) and direct_text.strip():
             return direct_text.strip()
 
-        for item in payload.get("output", []):
-            if item.get("type") != "message":
+        output_items = payload.get("output", [])
+        if not isinstance(output_items, list):
+            return None
+
+        for item in output_items:
+            if not isinstance(item, dict) or item.get("type") != "message":
                 continue
-            for part in item.get("content", []):
-                if part.get("type") == "output_text" and isinstance(part.get("text"), str):
+            content_items = item.get("content", [])
+            if not isinstance(content_items, list):
+                continue
+            for part in content_items:
+                if (
+                    isinstance(part, dict)
+                    and part.get("type") == "output_text"
+                    and isinstance(part.get("text"), str)
+                ):
                     return part["text"].strip()
         return None
