@@ -1063,3 +1063,103 @@ button:focus-visible, input:focus-visible {
     transition-duration: .01ms !important;
   }
 }
+
+
+/* Readability pass: lift secondary labels and dense table text without inflating the layout. */
+.od-overline { font-size: 9px !important; }
+.od-header .od-nav button { font-size: 12px !important; }
+.od-user { font-size: 12px !important; }
+.od-environment, .od-date { font-size: 10px !important; }
+.od-page-head p { font-size: 13px !important; }
+.od-command-label strong { font-size: 13px !important; }
+.od-command-label small { font-size: 11px !important; line-height: 1.45; }
+.od-command-form { min-height: 48px; }
+.od-command-form input { font-size: 13px !important; }
+.od-command-form button { font-size: 12px !important; }
+.od-shortcuts button { font-size: 10px !important; padding: 7px 11px !important; }
+.od-shortcuts>span { font-size: 8px !important; }
+.od-answer p { font-size: 12px !important; }
+.od-section-head h2 { font-size: 17px !important; }
+.od-text-button { font-size: 11px !important; }
+.od-table th { font-size: 9px !important; }
+.od-table td { font-size: 11px !important; }
+.od-date-cell, .od-party small, .od-amount small { font-size: 9px !important; }
+.od-party small { margin-top: 4px; }
+.od-state { font-size: 9px !important; padding: 4px 8px; }
+.od-balance-foot, .od-balance-pair, .od-pending-party, .od-pending p { font-size: 11px !important; }
+.od-pending h3 { font-size: 17px !important; }
+.od-pending>button { font-size: 11px !important; min-height: 40px; }
+.od-note, .od-safety p { font-size: 10px !important; line-height: 1.55; }
+.od-footer { font-size: 10px !important; }
+.od-modal-intro, .od-payment-details dt, .od-payment-details dd, .od-confirmed p { font-size: 12px !important; }
+.od-modal-actions button, .od-confirmed .od-primary { font-size: 12px !important; }
+
+/* Two added workspace sections share the existing visual language. */
+.od-extra-grid { display: grid; grid-template-columns: minmax(0,1fr) 310px; gap: 24px; align-items: start; margin-top: 25px; }
+.od-extra-panel { padding: 0 18px 16px; }
+.od-extra-panel .od-section-head { padding-top: 17px; }
+.od-view-tag { align-self: center; color: #a99c9e; font-size: 10px; letter-spacing: .04em; }
+.od-payment-rail { padding: 18px; }
+.od-pending-feature { border-bottom: 0 !important; padding-bottom: 15px; }
+.od-pending-feature h3 { margin-top: 15px; }
+.od-pending-feature>button { width: 100%; margin-top: 15px; }
+.od-analytics-view { display: grid; gap: 22px; margin-top: 25px; }
+.od-metric-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; }
+.od-metric-card { min-width: 0; padding: 21px 22px; border: 1px solid #392e31; border-radius: 19px; background: linear-gradient(145deg,#191719,#121112); box-shadow: 0 12px 30px #0005; transition: transform .25s ease,border-color .25s ease,box-shadow .25s ease; }
+.od-metric-card:hover { transform: translateY(-4px); border-color: #714047; box-shadow: 0 18px 38px #0008,0 0 24px #df3b4612; }
+.od-metric-card strong { display: block; margin-top: 15px; color: #f7f1f2; font-size: clamp(20px,2.1vw,28px); font-weight: 650; letter-spacing: -.045em; white-space: nowrap; }
+.od-metric-card strong small { color: #b6a9ab; font-size: 10px; font-weight: 500; letter-spacing: 0; }
+.od-metric-change,.od-metric-muted { display: block; margin-top: 10px; color: #e58b90; font-size: 10px; }
+.od-metric-muted { color: #a99fa1; }
+.od-chart-panel { padding: 0 22px 18px; }
+.od-chart-panel .od-section-head { padding-top: 19px; }
+.od-chart-legend { display: flex; gap: 18px; margin: 20px 0 5px; color: #c3b9bb; font-size: 11px; }
+.od-chart-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.od-chart-legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.od-legend-income { background: #e64b56; box-shadow: 0 0 10px #e64b5655; }
+.od-legend-outcome { background: #9c8589; }
+.od-bars { height: 220px; display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 16px; align-items: end; padding: 15px 3% 0; border-bottom: 1px solid #403437; background: repeating-linear-gradient(to top,transparent 0,transparent 54px,#ffffff08 55px,#ffffff08 56px); }
+.od-bar-group { height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 10px; }
+.od-bar-pair { height: calc(100% - 23px); width: min(100%,54px); display: flex; align-items: end; justify-content: center; gap: 5px; }
+.od-bar { width: 15px; min-height: 4px; display: block; border-radius: 5px 5px 1px 1px; transform-origin: bottom; animation: od-bar-rise .8s cubic-bezier(.2,.8,.2,1) both; }
+.od-bar-income { background: linear-gradient(180deg,#f36a72,#a92732); box-shadow: 0 0 18px #e33c4827; }
+.od-bar-outcome { background: linear-gradient(180deg,#b7a4a7,#655357); }
+.od-bar-group small { color: #a99ea0; font-size: 9px; letter-spacing: .06em; }
+.od-chart-footnote { margin: 15px 0 0; color: #968b8d; font-size: 10px; line-height: 1.5; }
+@keyframes od-bar-rise { from { transform: scaleY(.05); opacity: .25; } to { transform: scaleY(1); opacity: 1; } }
+
+/* Small entrance choreography when switching workspace sections. */
+.od-page-head { animation: od-section-in .42s cubic-bezier(.2,.75,.25,1) both; }
+.od-command,.od-work-grid,.od-ledger-full,.od-extra-grid,.od-analytics-view { animation: od-section-in .52s cubic-bezier(.2,.75,.25,1) both; }
+.od-work-grid,.od-extra-grid,.od-analytics-view { animation-delay: .06s; }
+.od-rail { animation: od-section-in .58s cubic-bezier(.2,.75,.25,1) both; animation-delay: .12s; }
+.od-metric-card:nth-child(2) { animation-delay: .08s; }
+.od-metric-card:nth-child(3) { animation-delay: .16s; }
+@keyframes od-section-in { from { opacity: 0; transform: translateY(11px); } to { opacity: 1; transform: translateY(0); } }
+@media (max-width: 900px) {
+  .od-extra-grid { grid-template-columns: minmax(0,1fr); }
+  .od-payment-rail { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 18px; }
+  .od-metric-grid { grid-template-columns: 1fr; }
+  .od-metric-card { padding: 17px 19px; }
+}
+@media (max-width: 720px) {
+  .od-header { height: auto; min-height: 62px; padding: 10px 16px; flex-wrap: wrap; row-gap: 8px; }
+  .od-nav { order: 3; width: 100%; height: 36px; margin: 0; gap: 19px; overflow-x: auto; }
+  .od-nav button { flex: 0 0 auto; }
+  .od-main { padding: 22px 16px 34px; }
+  .od-page-head { align-items: flex-start; gap: 12px; flex-direction: column; }
+  .od-shortcuts { flex-wrap: wrap; }
+  .od-shortcuts>span { flex-basis: 100%; }
+  .od-payment-rail { display: block; }
+  .od-extra-panel { padding-right: 12px; padding-left: 12px; }
+  .od-chart-panel { padding-right: 14px; padding-left: 14px; }
+  .od-bars { gap: 7px; height: 180px; padding-right: 0; padding-left: 0; }
+  .od-bar { width: 11px; }
+  .od-view-tag { font-size: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .od-page-head,.od-command,.od-work-grid,.od-ledger-full,.od-extra-grid,.od-analytics-view,.od-rail,.od-metric-card,.od-bar {
+    animation: none !important;
+    transition: none !important;
+  }
+}
