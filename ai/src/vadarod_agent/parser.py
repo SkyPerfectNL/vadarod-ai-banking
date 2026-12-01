@@ -1,9 +1,16 @@
 """Composition of deterministic and model-assisted message understanding."""
 from __future__ import annotations
 
+import re
+
 from .intent import IntentRecognizer
 from .models import AgentInput, AgentIntent, AgentSlots, ParsedMessage
 from .slots import SlotExtractor
+
+
+_NEGATIVE_AMOUNT_PATTERN = re.compile(
+    r"(?<![\\w/])-\\s*(?:\\d{1,3}(?:[ \\u00a0]\\d{3})+|\\d+)(?:[,.]\\d{1,2})?"
+)
 
 
 class AgentParser:
@@ -27,12 +34,7 @@ class AgentParser:
         )
 
     def merge_model_output(self, model_result: ParsedMessage, message: str) -> ParsedMessage:
-        """Use the LLM for language understanding, but keep money parsing deterministic.
-
-        Explicit amount/currency parsing is deliberately anchored to the local
-        extractor to avoid turning negative, ambiguous or invented values into
-        financial filters.
-        """
+        """Use model semantics while preserving deterministic financial safeguards."""
         deterministic = self.parse_text(message)
         model_slots = model_result.slots.model_dump()
         rule_slots = deterministic.slots.model_dump()
@@ -45,8 +47,17 @@ class AgentParser:
             )
             for field_name in model_slots
         }
-        merged["amount"] = rule_slots["amount"]
-        merged["currency"] = rule_slots["currency"]
+
+        # A local, explicit currency+amount match is authoritative. When local
+        # parsing sees an ambiguous generic "рубли", it intentionally returns
+        # currency=None and that ambiguity must not be overridden by the model.
+        if rule_slots["amount"] is not None:
+            merged["amount"] = rule_slots["amount"]
+            merged["currency"] = rule_slots["currency"]
+        elif _NEGATIVE_AMOUNT_PATTERN.search(message):
+            # Never let the model reinterpret "-500" as a positive 500.
+            merged["amount"] = None
+            merged["currency"] = None
 
         intent = (
             model_result.intent
