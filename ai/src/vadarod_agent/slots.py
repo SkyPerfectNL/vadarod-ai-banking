@@ -15,6 +15,9 @@ _AMOUNT_PATTERN = re.compile(
     r"(?!\w)",
     re.IGNORECASE,
 )
+_NEGATIVE_AMOUNT_PATTERN = re.compile(
+    r"(?<![\w/])-\s*(?:\d{1,3}(?:[ \u00a0]\d{3})+|\d+)(?:[,.]\d{1,2})?"
+)
 
 _CURRENCY_ALIASES = {
     "byn": "BYN",
@@ -110,7 +113,12 @@ class SlotExtractor:
                 currency = "BYN"
             # Generic "рубли" is intentionally not mapped: BYN and RUB differ.
 
-        currency_match = _CURRENCY_PATTERN.search(message)
+        has_negative_amount = _NEGATIVE_AMOUNT_PATTERN.search(message) is not None
+        if has_negative_amount:
+            amount = None
+            currency = None
+
+        currency_match = None if has_negative_amount else _CURRENCY_PATTERN.search(message)
         if currency is None and currency_match:
             raw_currency = currency_match.group("currency").casefold()
             currency = _CURRENCY_ALIASES.get(raw_currency)
