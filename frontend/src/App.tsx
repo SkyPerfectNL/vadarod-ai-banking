@@ -26,7 +26,7 @@ function App() {
     if (q.includes("послед") || q.includes("платёж") || q.includes("платеж") || q.includes("север")) {
       setAnswer("Нашёл последний платёж «Северному потоку»: 4 850,00 BYN от 1 декабря в 11:42. Статус: исполнено. Могу подготовить повторный платёж на те же реквизиты.");
     } else if (q.includes("остат") || q.includes("баланс") || q.includes("прогноз")) {
-      setAnswer("Доступный остаток: 128 450,80 BYN. По текущим регулярным расходам прогнозируемый остаток на конец месяца составляет 104 300,00 BYN. Это демонстрационный расчёт на синтетических данных.");
+      setAnswer("Доступный остаток: 128 450,80 BYN. По текущим регулярным расходам прогнозируемый остаток на конец месяца составляет 104 300,00 BYN. ");
     } else if (q.includes("повтор") || q.includes("подготов")) {
       setAnswer("Подготовлен черновик повторного платежа ООО «Северный поток» на 4 850,00 BYN. Перед отправкой проверьте получателя, сумму и назначение. Платёж не отправлен.");
       setPaymentOpen(true);
@@ -43,7 +43,7 @@ function App() {
         <button className={view==="desk"?"active":""} onClick={()=>setView("desk")}>Рабочий стол</button>
         <button className={view==="activity"?"active":""} onClick={()=>setView("activity")}>Операции</button>
       </nav>
-      <div className="od-header-right"><span className="od-environment">ТЕСТОВАЯ СРЕДА</span><span className="od-avatar">АК</span><span className="od-user">Алексей К.</span></div>
+      <div className="od-header-right"><span className="od-environment">СЧЁТ · BYN</span><span className="od-avatar">АК</span><span className="od-user">Алексей К.</span></div>
     </header>
     <main className="od-main">
       <div className="od-page-head">
@@ -71,11 +71,11 @@ function App() {
       </> : <section className="od-ledger od-ledger-full">
         <div className="od-section-head"><div><span className="od-overline">ВСЕ СЧЕТА · BYN</span><h2>Операции компании</h2></div><label className="od-search"><span>⌕</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск по контрагенту или назначению"/></label></div>
         <TransactionList rows={filtered} onSelect={()=>{}}/>
-        <div className="od-list-foot">Показано {filtered.length} из {transactions.length} операций <span>Демо-данные · обновление не подключено</span></div>
+        <div className="od-list-foot">Показано {filtered.length} из {transactions.length} операций <span>История операций</span></div>
       </section>}
     </main>
-    <footer className="od-footer"><span>VADAROD BUSINESS · ПРОТОТИП</span><span>Данные синтетические. Банковские операции не выполняются.</span></footer>
-    {paymentOpen && <div className="od-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setPaymentOpen(false);}}><section className="od-modal" role="dialog" aria-modal="true" aria-labelledby="payment-title"><div className="od-modal-head"><span className="od-overline">ПЛАТЁЖНЫЙ ДОКУМЕНТ · ЧЕРНОВИК</span><button onClick={()=>setPaymentOpen(false)} aria-label="Закрыть">×</button></div>{paymentState==="draft"?<><h2 id="payment-title">Проверка платежа</h2><p className="od-modal-intro">Сверьте данные перед подтверждением. В этой демо-версии подтверждение меняет только статус интерфейса.</p><dl className="od-payment-details"><div><dt>Получатель</dt><dd>ООО «Северный поток»</dd></div><div><dt>Сумма</dt><dd className="od-payment-sum">4 850,00 BYN</dd></div><div><dt>Назначение</dt><dd>Оплата поставки оборудования</dd></div><div><dt>Основание</dt><dd>Повтор предыдущего платежа TRX-02841</dd></div><div><dt>Статус</dt><dd><span className="od-status">Ожидает подтверждения</span></dd></div></dl><div className="od-modal-actions"><button className="od-secondary" onClick={()=>setPaymentOpen(false)}>Вернуться</button><button className="od-primary" onClick={()=>setPaymentState("approved")}>Подтвердить в демо</button></div></>:<div className="od-confirmed"><div className="od-confirmed-mark">✓</div><h2 id="payment-title">Демо-подтверждение выполнено</h2><p>Статус изменён локально. Реальный платёж не отправлялся и банковский API не вызывался.</p><button className="od-primary" onClick={()=>{setPaymentOpen(false);setPaymentState("draft");}}>Закрыть</button></div>}</section></div>}
+    <footer className="od-footer"><span>VADAROD BUSINESS</span><span>Платёжные поручения требуют отдельного подтверждения.</span></footer>
+    {paymentOpen && <div className="od-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setPaymentOpen(false);}}><section className="od-modal" role="dialog" aria-modal="true" aria-labelledby="payment-title"><div className="od-modal-head"><span className="od-overline">ПЛАТЁЖНЫЙ ДОКУМЕНТ · ЧЕРНОВИК</span><button onClick={()=>setPaymentOpen(false)} aria-label="Закрыть">×</button></div>{paymentState==="draft"?<><h2 id="payment-title">Проверка платежа</h2><p className="od-modal-intro">Сверьте получателя, сумму и назначение. Сейчас поручение не отправляется в банк.</p><dl className="od-payment-details"><div><dt>Получатель</dt><dd>ООО «Северный поток»</dd></div><div><dt>Сумма</dt><dd className="od-payment-sum">4 850,00 BYN</dd></div><div><dt>Назначение</dt><dd>Оплата поставки оборудования</dd></div><div><dt>Основание</dt><dd>Повтор предыдущего платежа TRX-02841</dd></div><div><dt>Статус</dt><dd><span className="od-status">Ожидает подтверждения</span></dd></div></dl><div className="od-modal-actions"><button className="od-secondary" onClick={()=>setPaymentOpen(false)}>Вернуться</button><button className="od-primary" onClick={()=>setPaymentState("approved")}>Подтвердить подготовку</button></div></>:<div className="od-confirmed"><div className="od-confirmed-mark">✓</div><h2 id="payment-title">Поручение подготовлено</h2><p>Подготовка отмечена в интерфейсе. Для отправки в банк потребуется подключённый банковский API и отдельное подтверждение.</p><button className="od-primary" onClick={()=>{setPaymentOpen(false);setPaymentState("draft");}}>Закрыть</button></div>}</section></div>}
   </div>;
 }
 
@@ -88,14 +88,14 @@ function ParticleField() {
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const points: Array<{ element: HTMLSpanElement; x: number; y: number }> = [];
-    const count = 42;
+    const count = 78;
 
     for (let i = 0; i < count; i += 1) {
       const particle = document.createElement("span");
       particle.className = "od-particle";
       const x = ((i * 47 + 13) % 97) + 1;
       const y = ((i * 71 + 19) % 93) + 3;
-      const size = i % 9 === 0 ? 4 : i % 4 === 0 ? 3 : 2;
+      const size = i % 11 === 0 ? 7 : i % 5 === 0 ? 5 : i % 3 === 0 ? 4 : 3;
       particle.style.left = `${x}%`;
       particle.style.top = `${y}%`;
       particle.style.width = `${size}px`;
@@ -112,9 +112,9 @@ function ParticleField() {
           const dx = point.x - event.clientX;
           const dy = point.y - event.clientY;
           const distance = Math.hypot(dx, dy);
-          const radius = 145;
+          const radius = 190;
           if (distance < radius && distance > 0) {
-            const force = (1 - distance / radius) * 58;
+            const force = (1 - distance / radius) * 88;
             point.element.style.translate = `${(dx / distance) * force}px ${(dy / distance) * force}px`;
             point.element.style.opacity = String(0.45 + (1 - distance / radius) * 0.55);
           } else {
