@@ -157,7 +157,7 @@ def test_async_orchestrator_falls_back_when_llm_provider_fails() -> None:
 
     orchestrator = AgentOrchestrator(llm_provider=BrokenProvider())
     response, _ = asyncio.run(
-        orchestrator.plan_async(_input("Найди операцию за ноябрь"))
+        orchestrator.plan_async(_input("Найди операцию за прошлый месяц"))
     )
 
     assert response.intent is AgentIntent.SEARCH_TRANSACTION
