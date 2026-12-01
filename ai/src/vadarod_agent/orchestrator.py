@@ -262,11 +262,15 @@ class AgentOrchestrator:
                     "currency",
                 )
             if not context.payment_confirmation_pending:
+                account_display = (
+                    f"{slots.account[:4]}…{slots.account[-4:]}"
+                    if len(slots.account) > 10 else "••••"
+                )
                 question = (
                     "Проверьте реквизиты перед созданием черновика:\\n"
                     f"Получатель: {slots.counterparty}\\n"
                     f"Сумма: {slots.amount} {slots.currency}\\n"
-                    f"Счёт списания: {slots.account}\\n"
+                    f"Счёт списания: {account_display}\\n"
                     f"Назначение: {slots.purpose}\\n\\n"
                     "Создать черновик? Ответьте «да» или «нет». "
                     "До подтверждения банковский документ не создаётся."
