@@ -183,12 +183,33 @@ class AgentOrchestrator:
             )
 
         if intent is AgentIntent.PREPARE_NEW_PAYMENT:
-            return self._reply(
-                payload,
-                context,
-                intent,
-                AgentStatus.FAILED,
-                "Я распознал запрос на новый платёж, но создание новых платёжных черновиков ещё не подключено. Могу помочь найти предыдущую операцию или подготовить повтор существующего платежа.",
+            required = (
+                ("counterparty", slots.counterparty, "Кому нужно подготовить платёж? Укажите контрагента из банковского справочника."),
+                ("amount", slots.amount, "Какую сумму нужно указать в платёжном черновике?"),
+                ("currency", slots.currency, "В какой валюте платёж? Для PAYDOCBY сейчас поддерживается BYN."),
+                ("account", slots.account, "С какого расчётного счёта списать деньги? Укажите IBAN."),
+                ("purpose", slots.purpose, "Укажите назначение платежа."),
+            )
+            for field_name, value, question in required:
+                if value is None:
+                    return self._clarification(payload, context, intent, question, field_name)
+            if slots.currency != "BYN":
+                return self._clarification(
+                    payload, context, intent,
+                    "Для документа PAYDOCBY доступна только валюта BYN. Укажите BYN или отмените подготовку.",
+                    "currency",
+                )
+            payment = {
+                "account_id": slots.account,
+                "counterparty": slots.counterparty,
+                "amount": str(slots.amount),
+                "currency": slots.currency,
+                "purpose": slots.purpose,
+            }
+            return self._tool_response(
+                payload, context, intent, ToolName.CREATE_PAYMENT_DRAFT,
+                {"client_id": payload.client_id, "validated_payment": payment},
+                "Проверяю реквизиты и подготавливаю платёжный черновик. Отправка не выполняется.",
             )
 
         if intent is AgentIntent.PAYMENT_SUBMISSION_REQUEST:
