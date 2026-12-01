@@ -235,3 +235,26 @@ def test_validation_error_uses_common_envelope_without_echoing_input():
     assert body["error"]["code"] == "VALIDATION_ERROR"
     assert body["error"]["request_id"] == response.headers["X-Request-ID"]
     assert "sensitive-value-must-not-be-echoed" not in response.text
+
+
+def test_clarification_response_includes_persisted_workflow_id():
+    session_id = f"sess_{uuid4().hex}"
+    client_id = f"client_{uuid4().hex}"
+    app.state.store.create_session(session_id, client_id)
+
+    response = client.post(
+        "/api/v1/chat/messages",
+        json={
+            "session_id": session_id,
+            "message": "Покажи операции",
+            "client_id": client_id,
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "needs_clarification"
+    assert body["workflow_id"]
+    session = app.state.store.get_session(session_id)
+    assert session["context"]["workflow_id"] == body["workflow_id"]
+
