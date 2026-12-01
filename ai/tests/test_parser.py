@@ -56,6 +56,13 @@ def test_does_not_guess_currency_for_ambiguous_rubles(parser: AgentParser) -> No
     assert parsed.slots.currency is None
 
 
+def test_does_not_turn_negative_amount_into_positive_amount(parser: AgentParser) -> None:
+    parsed = parser.parse_text("Найди перевод на -500 BYN")
+
+    assert parsed.slots.amount is None
+    assert parsed.slots.currency is None
+
+
 def test_extracts_explicit_payment_purpose(parser: AgentParser) -> None:
     parsed = parser.parse_text("Подготовь платёж, назначение: оплата услуг связи")
 
