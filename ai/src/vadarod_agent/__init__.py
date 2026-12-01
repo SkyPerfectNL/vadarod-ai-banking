@@ -16,12 +16,10 @@ from .models import (
 )
 from .context import AgentContextManager
 from .llm import (
-    GeminiChatCompletionsConfig,
-    GeminiChatCompletionsProvider,
     LLMProvider,
     LLMProviderError,
-    OpenAIResponsesConfig,
-    OpenAIResponsesProvider,
+    GroqResponsesConfig,
+    GroqResponsesProvider,
 )
 from .orchestrator import AgentOrchestrator
 from .parser import AgentParser
@@ -37,12 +35,10 @@ __all__ = [
     "AgentParser",
     "AgentResponse",
     "AgentSlots",
-    "GeminiChatCompletionsConfig",
-    "GeminiChatCompletionsProvider",
     "LLMProvider",
     "LLMProviderError",
-    "OpenAIResponsesConfig",
-    "OpenAIResponsesProvider",
+    "GroqResponsesConfig",
+    "GroqResponsesProvider",
     "AgentStatus",
     "ParsedMessage",
     "ToolCall",
