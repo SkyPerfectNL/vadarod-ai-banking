@@ -324,3 +324,18 @@ def test_async_orchestrator_keeps_explicit_money_amount_local_when_intent_is_unk
 
     assert response.status is AgentStatus.NEEDS_CLARIFICATION
     assert response.intent is None
+
+
+
+def test_async_orchestrator_keeps_unclassified_balance_question_local() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("banking language must not be sent to the LLM")
+
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, _ = asyncio.run(
+        orchestrator.plan_async(_input("Какой у меня баланс?"))
+    )
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert response.intent is None
