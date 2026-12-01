@@ -582,3 +582,99 @@ html, body, .od-shell { background: #090909; color: #f3f3f3; }
   .od-brand small { margin-left: 8px; }
   .od-ledger, .od-rail { border-radius: 17px; }
 }
+
+
+/* Cursor-reactive particles and restrained interaction motion. */
+.od-particle-field {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: .9;
+}
+.od-particle {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+  background: #ff4650;
+  box-shadow: 0 0 7px 2px #e52d3855, 0 0 18px #e52d3825;
+  opacity: .48;
+  will-change: transform, translate;
+  transition: translate .22s cubic-bezier(.2,.8,.2,1), opacity .2s ease;
+  animation: particle-drift 19s ease-in-out infinite alternate;
+}
+.od-particle:nth-child(3n) {
+  background: #f2eeee;
+  box-shadow: 0 0 7px 2px #ffffff38;
+  opacity: .32;
+}
+.od-particle:nth-child(5n) {
+  background: #a91e28;
+  box-shadow: 0 0 12px 3px #a91e2855;
+}
+@keyframes particle-drift {
+  0% { transform: translate3d(-9px, 8px, 0) scale(.8); }
+  50% { transform: translate3d(12px, -15px, 0) scale(1.15); }
+  100% { transform: translate3d(-5px, -24px, 0) scale(.9); }
+}
+
+/* Hover responses: surfaces lift slightly and controls feel tactile. */
+.od-command, .od-ledger, .od-rail {
+  transition: border-color .25s ease, box-shadow .25s ease, transform .25s ease;
+}
+.od-command:hover {
+  border-color: #96343b;
+  box-shadow: 0 20px 58px #000b, 0 0 28px #d82c3820, inset 0 1px 0 #ffffff12;
+}
+.od-ledger:hover, .od-rail:hover {
+  border-color: #594044;
+  box-shadow: 0 18px 44px #000a, 0 0 24px #d82c3810;
+}
+.od-table tbody tr {
+  transition: background .2s ease, transform .2s ease;
+}
+.od-table tbody tr:hover {
+  transform: translateX(4px);
+}
+.od-shortcuts button:hover {
+  transform: translateY(-2px);
+  border-color: #e0525b;
+  box-shadow: 0 5px 16px #e52d3822;
+}
+.od-nav button, .od-text-button, .od-pending>button, .od-command-form button,
+.od-primary, .od-secondary, .od-modal-head button {
+  transition: color .2s ease, background .2s ease, border-color .2s ease,
+    box-shadow .2s ease, transform .2s ease;
+}
+.od-nav button:not(.active):hover { color: #fff; }
+.od-text-button:hover { transform: translateX(3px); }
+.od-pending>button:hover, .od-primary:hover, .od-command-form button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px #e52d3835;
+}
+.od-secondary:hover, .od-modal-head button:hover { transform: translateY(-1px); }
+.od-balance-value { transition: text-shadow .25s ease, transform .25s ease; }
+.od-balance:hover .od-balance-value {
+  transform: translateX(3px);
+  text-shadow: 0 0 24px #ed303a35;
+}
+.od-pending:hover .od-pending-amount {
+  text-shadow: 0 0 22px #ed303a30;
+}
+.od-command-form:focus-within {
+  border-color: #ed303a;
+  box-shadow: 0 0 0 3px #ed303a25;
+}
+.od-avatar { transition: transform .25s ease, box-shadow .25s ease; }
+.od-avatar:hover { transform: rotate(-7deg) scale(1.08); box-shadow: 0 0 18px #ed303a35; }
+
+@media (prefers-reduced-motion: reduce) {
+  .od-particle { animation: none !important; transition: none !important; }
+  .od-command, .od-ledger, .od-rail, .od-table tbody tr,
+  .od-shortcuts button, .od-nav button, .od-text-button, .od-pending>button,
+  .od-command-form button, .od-primary, .od-secondary, .od-avatar {
+    transition: none !important;
+    transform: none !important;
+  }
+}
