@@ -241,7 +241,7 @@ def test_new_payment_collects_required_fields_before_creating_draft() -> None:
 
     response, context = orchestrator.plan(_input("да", context))
     assert response.status is AgentStatus.PROCESSING
-    assert context.payment_confirmation_pending is True
+    assert context.payment_confirmation_pending is False
     call = response.actions[0].tool_call
     assert call is not None
     assert call.tool_name is ToolName.CREATE_PAYMENT_DRAFT
