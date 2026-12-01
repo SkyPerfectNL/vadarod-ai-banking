@@ -254,6 +254,29 @@ def test_new_payment_collects_required_fields_before_creating_draft() -> None:
     }
 
 
+def test_repeated_yes_after_payment_approval_cannot_create_second_draft() -> None:
+    context = AgentContext(
+        active_intent=AgentIntent.PREPARE_NEW_PAYMENT,
+        collected_slots=AgentSlots(
+            counterparty="ООО АСТРА",
+            amount="5000",
+            currency="BYN",
+            account="BY69BPSB30121159460179330000",
+            purpose="Оплата по договору №15",
+        ),
+        payment_confirmation_pending=True,
+    )
+    orchestrator = AgentOrchestrator()
+
+    approved, consumed_context = orchestrator.plan(_input("да", context))
+    repeated, _ = orchestrator.plan(_input("да", consumed_context))
+
+    assert approved.status is AgentStatus.PROCESSING
+    assert approved.actions[0].tool_call.tool_name is ToolName.CREATE_PAYMENT_DRAFT
+    assert repeated.status is AgentStatus.NEEDS_CLARIFICATION
+    assert all(action.action_type != "call_tool" for action in repeated.actions)
+
+
 def test_new_payment_is_cancelled_without_creating_a_draft() -> None:
     orchestrator = AgentOrchestrator()
     context = AgentContext(
