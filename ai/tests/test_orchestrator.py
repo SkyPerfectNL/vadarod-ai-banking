@@ -257,3 +257,14 @@ def test_async_orchestrator_emits_privacy_safe_understanding_trace(caplog) -> No
     assert "Understanding trace" in caplog.text
     assert "Planning trace" in caplog.text
     assert "за ноябрь" not in caplog.text
+
+
+def test_repeat_last_payment_searches_latest_document_without_counterparty() -> None:
+    response, _ = AgentOrchestrator().plan(_input("Повтори последний платёж"))
+
+    assert response.intent is AgentIntent.PREPARE_REPEAT_PAYMENT
+    assert response.status is AgentStatus.PROCESSING
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.SEARCH_DOCUMENTS
+    assert call.arguments["filters"]["latest_only"] is True
