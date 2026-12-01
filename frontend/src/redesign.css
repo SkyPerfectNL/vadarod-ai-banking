@@ -432,3 +432,153 @@ body, .od-shell { background: #101714; color: #e7eee9; }
   .od-command-form button { margin: 3px; }
   .od-work-grid { gap: 18px; }
 }
+
+
+/* VADAROD redline identity: black, signal red and white. */
+:root {
+  color-scheme: dark;
+  color: #f3f3f3;
+  background: #090909;
+}
+html, body, .od-shell { background: #090909; color: #f3f3f3; }
+.od-shell { position: relative; isolation: isolate; overflow: hidden; }
+.od-shell::before {
+  content: "";
+  position: fixed;
+  inset: -35%;
+  z-index: 0;
+  pointer-events: none;
+  opacity: .34;
+  background-image:
+    radial-gradient(circle, #ff3b43 0 1px, transparent 1.8px),
+    radial-gradient(circle, #f3f3f3 0 .8px, transparent 1.7px),
+    radial-gradient(circle, #b51e27 0 1.2px, transparent 2px),
+    radial-gradient(ellipse at 18% 22%, #6d1018 0, transparent 35%),
+    radial-gradient(ellipse at 82% 72%, #3b0b10 0, transparent 38%);
+  background-size: 137px 151px, 211px 193px, 263px 227px, 100% 100%, 100% 100%;
+  background-position: 0 0, 40px 70px, 110px 25px, center, center;
+  animation: redline-particles 48s linear infinite;
+}
+.od-header, .od-main, .od-footer { position: relative; z-index: 1; }
+@keyframes redline-particles {
+  from { background-position: 0 0, 40px 70px, 110px 25px, center, center; }
+  to { background-position: 137px -302px, -171px -123px, 373px -429px, center, center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .od-shell::before { animation: none; }
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
+
+/* Remove the letterform badges; the wordmark is the identity. */
+.od-brand-mark, .od-command-mark { display: none !important; }
+.od-brand { gap: 0; color: #fff; font-size: 16px; letter-spacing: .19em; }
+.od-brand small { margin-left: 12px; color: #e33b43; letter-spacing: .2em; }
+.od-header { background: #0c0c0d; border-bottom: 1px solid #292426; }
+.od-nav button { color: #aaa5a6; }
+.od-nav button.active { color: #fff; }
+.od-nav button.active:after { background: #ed303a; }
+.od-environment { color: #a49b9c; }
+.od-avatar { background: #292326; color: #fff; border: 1px solid #4b3034; }
+.od-user { color: #d7d2d3; }
+.od-overline { color: #a49a9b; }
+.od-overline span { color: #62585a; }
+.od-page-head h1, .od-section-head h2 { color: #fff; }
+.od-page-head p, .od-date { color: #aaa2a3; }
+
+.od-command {
+  border: 1px solid #5b252b;
+  border-radius: 22px;
+  background: linear-gradient(118deg, #1a1113 0%, #211012 54%, #120d0e 100%);
+  box-shadow: 0 18px 50px #0009, inset 0 1px 0 #ffffff0b;
+}
+.od-command-label strong { color: #fff; }
+.od-command-label small { color: #c1b4b5; }
+.od-command-form { border: 1px solid #5a3b3e; border-radius: 13px; background: #f5f3f3; }
+.od-command-form input { color: #171415; }
+.od-command-form input::placeholder { color: #827a7b; }
+.od-command-form button { background: #e52d38; color: #fff; border-radius: 10px; }
+.od-command-form button:hover { background: #ff424c; }
+.od-shortcuts>span { color: #c19a9d; }
+.od-shortcuts button { border-color: #694047; border-radius: 999px; color: #f0dfe0; }
+.od-shortcuts button:hover { background: #492027; }
+.od-answer { border: 1px solid #5c3035; border-radius: 14px; background: #241417; }
+.od-answer>span { color: #f0787f; }
+.od-answer p { color: #f5e9ea; }
+
+.od-ledger, .od-rail {
+  border: 1px solid #30282a;
+  border-radius: 22px;
+  background: #121112;
+  box-shadow: 0 14px 36px #0008;
+}
+.od-section-head { border-bottom-color: #393033; }
+.od-text-button { color: #ff5962; }
+.od-text-button:hover { color: #ff858b; }
+.od-table th { border-bottom-color: #393033; color: #a59a9c; }
+.od-table td { border-bottom-color: #2b2426; color: #d0c9ca; }
+.od-table tbody tr { transition: background .18s ease; }
+.od-table tbody tr:hover { background: #211719; }
+.od-date-cell, .od-party small { color: #a99fa0 !important; }
+.od-party { color: #f4eeee !important; }
+.od-note-cell { color: #bdb4b5 !important; }
+.od-amount { color: #f0e9ea !important; }
+.od-amount small { color: #a69b9d; }
+.od-in { color: #fff !important; }
+.od-state { border-color: #594044; border-radius: 999px; background: #211719; color: #f0c7ca; }
+.od-empty, .od-list-foot { color: #aaa0a1; }
+
+.od-balance, .od-pending { border-bottom-color: #393033; }
+.od-balance-value, .od-pending-amount { color: #fff; }
+.od-balance-value span { color: #e15a62; }
+.od-balance-value small, .od-pending-amount small { color: #b1a6a7; }
+.od-balance-foot, .od-balance-pair, .od-pending-party, .od-pending p { color: #b2a9aa; }
+.od-balance-rule { background: #393033; }
+.od-balance-pair strong { color: #f0e9ea; }
+.od-pending h3 { color: #fff; }
+.od-pending .od-overline b { color: #ff6971; }
+.od-pending>button { border: 1px solid #e52d38; border-radius: 11px; background: #e52d38; color: #fff; }
+.od-pending>button:hover { background: #ff424c; }
+.od-note { color: #e9a1a5; }
+.od-safety strong { color: #e9dfe0; }
+.od-safety p { color: #aaa0a1; }
+
+.od-search { border-color: #47383a; border-radius: 11px; background: #0d0c0d; color: #b9adaf; }
+.od-search input { color: #f4eeee; }
+.od-search input::placeholder { color: #8e8385; }
+.od-footer { border-top-color: #292426; color: #94898b; }
+
+.od-modal-backdrop { background: #050303e3; backdrop-filter: blur(9px); }
+.od-modal { border: 1px solid #5a3338; border-radius: 22px; background: #171314; box-shadow: 0 26px 90px #000c; }
+.od-modal-head button { border-radius: 50%; color: #d5cacc; }
+.od-modal-head button:hover { background: #302124; }
+.od-modal h2, .od-confirmed h2 { color: #fff; }
+.od-modal-intro, .od-confirmed p { color: #b9adaf; }
+.od-payment-details { border-top-color: #403235; }
+.od-payment-details>div { border-bottom-color: #403235; }
+.od-payment-details dt { color: #b2a6a8; }
+.od-payment-details dd { color: #f1e9ea; }
+.od-payment-sum { color: #fff; }
+.od-status { color: #ff858b; }
+.od-secondary { border-color: #574448; border-radius: 10px; background: #241b1d; color: #eee5e6; }
+.od-secondary:hover { background: #352326; }
+.od-primary { border-color: #e52d38; border-radius: 10px; background: #e52d38; color: #fff; }
+.od-primary:hover { background: #ff424c; }
+.od-confirmed-mark { border-radius: 50%; background: #482126; color: #ff777e; }
+
+.od-table tbody tr, .od-pending>button, .od-command-form button, .od-shortcuts button, .od-text-button {
+  transition: background-color .18s ease, color .18s ease, border-color .18s ease, transform .18s ease;
+}
+.od-pending>button:hover, .od-command-form button:hover { transform: translateY(-1px); }
+
+@media (min-width: 1001px) {
+  .od-header { padding-right: 58px; padding-left: 58px; }
+  .od-brand { font-size: 18px; }
+  .od-main { width: min(1780px, 100%); }
+  .od-command { padding: 27px 30px 21px; }
+  .od-ledger, .od-rail { border-radius: 24px; }
+}
+@media (max-width: 720px) {
+  .od-brand { font-size: 14px; }
+  .od-brand small { margin-left: 8px; }
+  .od-ledger, .od-rail { border-radius: 17px; }
+}
