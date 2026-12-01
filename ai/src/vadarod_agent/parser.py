@@ -59,11 +59,19 @@ class AgentParser:
             merged["amount"] = None
             merged["currency"] = None
 
-        intent = (
-            model_result.intent
-            if model_result.intent is not AgentIntent.UNKNOWN
-            else deterministic.intent
-        )
+        safety_intents = {
+            AgentIntent.PAYMENT_SUBMISSION_REQUEST,
+            AgentIntent.UNSAFE_BANKING_REQUEST,
+        }
+        if deterministic.intent in safety_intents:
+            # Local safety classifications must not be overridden by an LLM.
+            intent = deterministic.intent
+        else:
+            intent = (
+                model_result.intent
+                if model_result.intent is not AgentIntent.UNKNOWN
+                else deterministic.intent
+            )
         return ParsedMessage(
             intent=intent,
             slots=AgentSlots.model_validate(merged),
