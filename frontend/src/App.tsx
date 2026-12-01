@@ -70,7 +70,7 @@ function App() {
             <div className="od-safety"><strong>Контроль платежей</strong><p>Помощник только подготавливает платёж. Отправка возможна после отдельного подтверждения пользователя.</p></div>
           </aside>
         </div>
-      </> : <section className="od-ledger od-ledger-full">
+      </> : view==="activity" ? <section className="od-ledger od-ledger-full">
         <div className="od-section-head"><div><span className="od-overline">ВСЕ СЧЕТА · BYN</span><h2>Операции компании</h2></div><label className="od-search"><span>⌕</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск по контрагенту или назначению"/></label></div>
         <TransactionList rows={filtered} onSelect={()=>{}}/>
         <div className="od-list-foot">Показано {filtered.length} из {transactions.length} операций <span>История операций</span></div>
