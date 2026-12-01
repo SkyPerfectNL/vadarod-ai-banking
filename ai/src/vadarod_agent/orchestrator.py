@@ -48,22 +48,25 @@ _IBAN_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _BANKING_TEXT_PATTERN = re.compile(
-    r"\b(?:баланс|счет|сч[её]т|счет[ауеом]|сч[её]т[ауеом]|"
-    r"банк|банковск\w*|платеж\w*|перевод\w*|операци\w*|"
-    r"транзакци\w*|контрагент\w*|получател\w*|iban)\b",
+    r"\b(?:баланс\w*|остаток\w*|сч[её]т\w*|"
+    r"банк\w*|банковск\w*|платеж\w*|перевод\w*|"
+    r"операци\w*|транзакци\w*|контрагент\w*|"
+    r"получател\w*|средств\w*|iban)\b",
     re.IGNORECASE,
+)
+_CARD_NUMBER_PATTERN = re.compile(
+    r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"
 )
 
 
 def _requires_local_understanding(payload: AgentInput, parsed: ParsedMessage) -> bool:
     """Keep banking intent, sensitive identifiers and financial details out of public LLMs."""
     context = payload.context
-    pending_banking_clarification = bool(
-        context
-        and context.pending_field is not None
-        and context.active_intent in _BANKING_INTENTS
+    has_banking_context = bool(
+        context and context.active_intent in _BANKING_INTENTS
     )
     contains_iban = _IBAN_PATTERN.search(payload.message) is not None
+    contains_card_number = _CARD_NUMBER_PATTERN.search(payload.message) is not None
     contains_explicit_money = (
         parsed.slots.amount is not None and parsed.slots.currency is not None
     )
@@ -76,9 +79,10 @@ def _requires_local_understanding(payload: AgentInput, parsed: ParsedMessage) ->
 
     return (
         parsed.intent in _BANKING_INTENTS
-        or pending_banking_clarification
+        or has_banking_context
         or has_financial_slots
         or contains_iban
+        or contains_card_number
         or contains_explicit_money
         or contains_banking_language
     )
