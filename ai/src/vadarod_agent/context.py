@@ -6,6 +6,7 @@ This module only merges a validated context snapshot with the current user messa
 from __future__ import annotations
 
 import re
+from decimal import Decimal, InvalidOperation
 
 from .models import AgentContext, AgentIntent, AgentSlots, ParsedMessage
 
@@ -15,6 +16,8 @@ _CONTROL_ANSWERS = {
     "привет", "здравствуйте", "не знаю", "не помню", "не хочу", "не надо",
     "назад", "отбой", "cancel", "stop", "no", "yes",
 }
+_AMOUNT_ANSWER = re.compile(r"^\+?(?:\d{1,3}(?:[ \u00a0]\d{3})+|\d+)(?:[,.]\d{1,2})?$")
+_IBAN_BY_PATTERN = re.compile(r"^BY\d{2}[A-Z]{4}\d{20}$", re.IGNORECASE)
 _CURRENCY_ANSWERS = {
     "byn": "BYN",
     "белорусский рубль": "BYN",
@@ -118,10 +121,23 @@ class AgentContextManager:
         if field_name == "currency":
             return _CURRENCY_ANSWERS.get(normalized)
 
+        if field_name == "amount":
+            compact = answer.replace(" ", "").replace("\u00a0", "")
+            if not _AMOUNT_ANSWER.fullmatch(answer):
+                return None
+            try:
+                amount = Decimal(compact.replace(",", "."))
+            except InvalidOperation:
+                return None
+            return amount if amount.is_finite() and amount > 0 else None
+
         if field_name == "period":
             return answer if _PERIOD_ANSWER.fullmatch(normalized) else None
 
         if field_name == "account":
+            normalized_account = answer.replace(" ", "")
+            if _IBAN_BY_PATTERN.fullmatch(normalized_account):
+                return normalized_account.upper()
             if re.fullmatch(r"(?:основн\w*|текущ\w*|зарплатн\w*|сберегательн\w*)\s+сч[её]т", answer, re.IGNORECASE):
                 return answer
             return None

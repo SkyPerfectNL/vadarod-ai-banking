@@ -207,14 +207,143 @@ def test_excluded_counterparty_is_passed_to_search_tool() -> None:
     assert call.arguments["filters"]["period"] == "за октябрь"
 
 
-def test_new_payment_request_is_recognized_but_not_created() -> None:
-    response, _ = AgentOrchestrator().plan(
-        _input("Подготовь платёж поставщику на 500")
+def test_new_payment_collects_required_fields_before_creating_draft() -> None:
+    orchestrator = AgentOrchestrator()
+    response, context = orchestrator.plan(_input("Подготовь платёж поставщику"))
+    assert response.intent is AgentIntent.PREPARE_NEW_PAYMENT
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "counterparty"
+
+    response, context = orchestrator.plan(_input("ООО АСТРА", context))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "amount"
+
+    response, context = orchestrator.plan(_input("5000", context))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "currency"
+
+    response, context = orchestrator.plan(_input("BYN", context))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "account"
+
+    response, context = orchestrator.plan(_input("BY69BPSB30121159460179330000", context))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "purpose"
+
+    response, context = orchestrator.plan(_input("Оплата по договору №15", context))
+    assert response.status is AgentStatus.AWAITING_CONFIRMATION
+    assert context.payment_confirmation_pending is True
+    assert all(action.action_type != "call_tool" for action in response.actions)
+    assert "ООО АСТРА" in response.assistant_message
+    assert "5000 BYN" in response.assistant_message
+    assert "BY69BPSB30121159460179330000" not in response.assistant_message
+    assert "BY69…0000" in response.assistant_message
+
+    response, context = orchestrator.plan(_input("да", context))
+    assert response.status is AgentStatus.PROCESSING
+    assert context.payment_confirmation_pending is False
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.CREATE_PAYMENT_DRAFT
+    assert call.arguments["validated_payment"] == {
+        "account_id": "BY69BPSB30121159460179330000",
+        "counterparty": "ООО АСТРА",
+        "amount": "5000",
+        "currency": "BYN",
+        "purpose": "Оплата по договору №15",
+    }
+
+
+def test_repeated_yes_after_payment_approval_cannot_create_second_draft() -> None:
+    context = AgentContext(
+        active_intent=AgentIntent.PREPARE_NEW_PAYMENT,
+        collected_slots=AgentSlots(
+            counterparty="ООО АСТРА",
+            amount="5000",
+            currency="BYN",
+            account="BY69BPSB30121159460179330000",
+            purpose="Оплата по договору №15",
+        ),
+        payment_confirmation_pending=True,
+    )
+    orchestrator = AgentOrchestrator()
+
+    approved, consumed_context = orchestrator.plan(_input("да", context))
+    repeated, _ = orchestrator.plan(_input("да", consumed_context))
+
+    assert approved.status is AgentStatus.PROCESSING
+    assert approved.actions[0].tool_call.tool_name is ToolName.CREATE_PAYMENT_DRAFT
+    assert repeated.status is AgentStatus.NEEDS_CLARIFICATION
+    assert all(action.action_type != "call_tool" for action in repeated.actions)
+
+
+def test_new_payment_is_cancelled_without_creating_a_draft() -> None:
+    orchestrator = AgentOrchestrator()
+    context = AgentContext(
+        active_intent=AgentIntent.PREPARE_NEW_PAYMENT,
+        collected_slots=AgentSlots(
+            counterparty="ООО АСТРА",
+            amount="5000",
+            currency="BYN",
+            account="BY69BPSB30121159460179330000",
+            purpose="Оплата по договору №15",
+        ),
+        payment_confirmation_pending=True,
     )
 
-    assert response.intent is AgentIntent.PREPARE_NEW_PAYMENT
-    assert response.status is AgentStatus.FAILED
+    response, next_context = orchestrator.plan(_input("нет", context))
+
+    assert response.status is AgentStatus.COMPLETED
+    assert next_context.payment_confirmation_pending is False
     assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_new_payment_does_not_create_draft_on_ambiguous_confirmation() -> None:
+    orchestrator = AgentOrchestrator()
+    context = AgentContext(
+        active_intent=AgentIntent.PREPARE_NEW_PAYMENT,
+        collected_slots=AgentSlots(
+            counterparty="ООО АСТРА",
+            amount="5000",
+            currency="BYN",
+            account="BY69BPSB30121159460179330000",
+            purpose="Оплата по договору №15",
+        ),
+        payment_confirmation_pending=True,
+    )
+
+    response, next_context = orchestrator.plan(_input("может быть", context))
+
+    assert response.status is AgentStatus.AWAITING_CONFIRMATION
+    assert next_context.payment_confirmation_pending is True
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_new_banking_intent_supersedes_pending_payment_confirmation() -> None:
+    context = AgentContext(
+        active_intent=AgentIntent.PREPARE_NEW_PAYMENT,
+        collected_slots=AgentSlots(
+            counterparty="ООО АСТРА",
+            amount="5000",
+            currency="BYN",
+            account="BY69BPSB30121159460179330000",
+            purpose="Оплата по договору №15",
+        ),
+        payment_confirmation_pending=True,
+    )
+
+    response, next_context = AgentOrchestrator().plan(
+        _input("Построй финансовый прогноз", context)
+    )
+
+    assert response.intent is AgentIntent.FINANCIAL_FORECAST
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert next_context.payment_confirmation_pending is False
+    assert next_context.pending_field == "account"
+    assert all(
+        action.tool_call is None or action.tool_call.tool_name is not ToolName.CREATE_PAYMENT_DRAFT
+        for action in response.actions
+    )
 
 
 def test_submission_request_never_creates_a_tool_call() -> None:
@@ -237,25 +366,21 @@ def test_unsafe_request_to_invent_account_is_rejected() -> None:
     assert all(action.action_type != "call_tool" for action in response.actions)
 
 
-def test_async_orchestrator_emits_privacy_safe_understanding_trace(caplog) -> None:
-    class FakeProvider:
+def test_async_orchestrator_keeps_banking_intent_local_and_logs_no_details(caplog) -> None:
+    class MustNotBeCalledProvider:
         async def understand(self, message: str) -> ParsedMessage:
-            return ParsedMessage(
-                intent=AgentIntent.SEARCH_TRANSACTION,
-                slots=AgentSlots(period="за ноябрь"),
-            )
+            raise AssertionError("banking text must not be sent to the LLM")
 
     import logging
 
-    orchestrator = AgentOrchestrator(llm_provider=FakeProvider())
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
     with caplog.at_level(logging.DEBUG):
         response, _ = asyncio.run(
             orchestrator.plan_async(_input("Найди операции за ноябрь"))
         )
 
     assert response.status is AgentStatus.PROCESSING
-    assert "Understanding trace" in caplog.text
-    assert "Planning trace" in caplog.text
+    assert "Banking intent detected" in caplog.text
     assert "за ноябрь" not in caplog.text
 
 
@@ -268,3 +393,47 @@ def test_repeat_last_payment_searches_latest_document_without_counterparty() -> 
     assert call is not None
     assert call.tool_name is ToolName.SEARCH_DOCUMENTS
     assert call.arguments["filters"]["latest_only"] is True
+
+def test_async_orchestrator_keeps_new_payment_details_out_of_public_llm() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("banking text must not be sent to the LLM")
+
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, context = asyncio.run(
+        orchestrator.plan_async(_input("Подготовь платёж поставщику на 5000 BYN"))
+    )
+
+    assert response.intent is AgentIntent.PREPARE_NEW_PAYMENT
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "account"
+    assert context.collected_slots.amount == 5000
+    assert context.collected_slots.currency == "BYN"
+
+
+def test_async_orchestrator_keeps_payment_clarification_and_iban_local() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("payment clarification must not be sent to the LLM")
+
+    context = AgentContext(
+        active_intent=AgentIntent.PREPARE_NEW_PAYMENT,
+        collected_slots=AgentSlots(
+            counterparty="ООО АСТРА",
+            amount="5000",
+            currency="BYN",
+        ),
+        pending_field="account",
+        pending_question="Укажите IBAN.",
+    )
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, next_context = asyncio.run(
+        orchestrator.plan_async(
+            _input("BY69BPSB30121159460179330000", context)
+        )
+    )
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert next_context.collected_slots.account == "BY69BPSB30121159460179330000"
+    assert next_context.pending_field == "purpose"
+

@@ -6,6 +6,7 @@ orchestrator chooses an allow-listed tool; Backend remains the policy boundary.
 from __future__ import annotations
 
 import logging
+import re
 
 from .context import AgentContextManager
 from .llm import (
@@ -61,6 +62,40 @@ class AgentOrchestrator:
             return self.plan(payload)
 
         deterministic = self._parser.parse(payload)
+
+        # Banking conversations may contain account numbers, counterparties,
+        # balances, amounts and payment purposes. The hackathon brief prohibits
+        # sending bank-provided data to public LLM services without permission.
+        # Keep the entire banking workflow, including clarification turns, local.
+        banking_intents = {
+            AgentIntent.SEARCH_TRANSACTION,
+            AgentIntent.PREPARE_REPEAT_PAYMENT,
+            AgentIntent.PREPARE_NEW_PAYMENT,
+            AgentIntent.FINANCIAL_FORECAST,
+            AgentIntent.EXPLAIN_LAST_ACTION,
+            AgentIntent.PAYMENT_SUBMISSION_REQUEST,
+            AgentIntent.UNSAFE_BANKING_REQUEST,
+        }
+        active_intent = payload.context.active_intent if payload.context else None
+        has_pending_banking_clarification = bool(
+            payload.context
+            and (payload.context.pending_field or payload.context.payment_confirmation_pending)
+            and active_intent in banking_intents
+        )
+        contains_iban = bool(
+            re.search(r"\bBY\d{2}[A-Z]{4}\d{20}\b", payload.message, re.IGNORECASE)
+        )
+        if (
+            deterministic.intent in banking_intents
+            or has_pending_banking_clarification
+            or contains_iban
+        ):
+            logger.debug(
+                "Banking intent detected request_id=%s; using local understanding",
+                payload.request_id,
+            )
+            return self._plan_parsed(payload, deterministic)
+
         try:
             model_result = await self._llm_provider.understand(payload.message)
             parsed = self._parser.merge_model_output(model_result, payload.message)
@@ -107,6 +142,46 @@ class AgentOrchestrator:
         payload: AgentInput,
         parsed: ParsedMessage,
     ) -> tuple[AgentResponse, AgentContext]:
+        confirmed_payment = False
+        if (
+            payload.context
+            and payload.context.payment_confirmation_pending
+            and parsed.intent is not AgentIntent.UNKNOWN
+        ):
+            # A clearly new request supersedes the pending draft confirmation.
+            # Never let an old "yes" gate hijack a different banking intent.
+            payload = payload.model_copy(
+                update={
+                    "context": payload.context.model_copy(
+                        update={"payment_confirmation_pending": False, "pending_question": None}
+                    )
+                }
+            )
+
+        if payload.context and payload.context.payment_confirmation_pending:
+            answer = payload.message.strip().casefold().replace("ё", "е")
+            if answer in {"да", "подтверждаю", "подтвердить", "создавай", "создать", "yes"}:
+                confirmed_payment = True
+                parsed = ParsedMessage(
+                    intent=AgentIntent.PREPARE_NEW_PAYMENT,
+                    slots=payload.context.collected_slots,
+                )
+            elif answer in {"нет", "отмена", "отмени", "не надо", "стоп", "cancel", "no"}:
+                context = payload.context.model_copy(
+                    update={"payment_confirmation_pending": False, "pending_field": None, "pending_question": None}
+                )
+                return self._reply(
+                    payload, context, AgentIntent.PREPARE_NEW_PAYMENT, AgentStatus.COMPLETED,
+                    "Подготовка платёжного черновика отменена. Никакие данные в банк не отправлялись.",
+                )
+            else:
+                question = (
+                    "Для создания черновика ответьте «да». Чтобы отменить подготовку, "
+                    "ответьте «нет». Пока вы не подтвердите, банковский документ не создаётся."
+                )
+                context = payload.context.model_copy(update={"pending_question": question})
+                return self._confirmation_response(payload, context, question)
+
         context = self._context_manager.update(payload.context, parsed, payload.message)
         intent = context.active_intent or AgentIntent.UNKNOWN
         slots = context.collected_slots
@@ -183,12 +258,52 @@ class AgentOrchestrator:
             )
 
         if intent is AgentIntent.PREPARE_NEW_PAYMENT:
-            return self._reply(
-                payload,
-                context,
-                intent,
-                AgentStatus.FAILED,
-                "Я распознал запрос на новый платёж, но создание новых платёжных черновиков ещё не подключено. Могу помочь найти предыдущую операцию или подготовить повтор существующего платежа.",
+            required = (
+                ("counterparty", slots.counterparty, "Кому нужно подготовить платёж? Укажите контрагента из банковского справочника."),
+                ("amount", slots.amount, "Какую сумму нужно указать в платёжном черновике?"),
+                ("currency", slots.currency, "В какой валюте платёж? Для PAYDOCBY сейчас поддерживается BYN."),
+                ("account", slots.account, "С какого расчётного счёта списать деньги? Укажите IBAN."),
+                ("purpose", slots.purpose, "Укажите назначение платежа."),
+            )
+            for field_name, value, question in required:
+                if value is None:
+                    return self._clarification(payload, context, intent, question, field_name)
+            if slots.currency != "BYN":
+                return self._clarification(
+                    payload, context, intent,
+                    "Для документа PAYDOCBY доступна только валюта BYN. Укажите BYN или отмените подготовку.",
+                    "currency",
+                )
+            if not confirmed_payment:
+                account_display = (
+                    f"{slots.account[:4]}…{slots.account[-4:]}"
+                    if len(slots.account) > 10 else "••••"
+                )
+                question = (
+                    "Проверьте реквизиты перед созданием черновика:\\n"
+                    f"Получатель: {slots.counterparty}\\n"
+                    f"Сумма: {slots.amount} {slots.currency}\\n"
+                    f"Счёт списания: {account_display}\\n"
+                    f"Назначение: {slots.purpose}\\n\\n"
+                    "Создать черновик? Ответьте «да» или «нет». "
+                    "До подтверждения банковский документ не создаётся."
+                )
+                context = context.model_copy(
+                    update={"payment_confirmation_pending": True, "pending_question": question}
+                )
+                return self._confirmation_response(payload, context, question)
+
+            payment = {
+                "account_id": slots.account,
+                "counterparty": slots.counterparty,
+                "amount": str(slots.amount),
+                "currency": slots.currency,
+                "purpose": slots.purpose,
+            }
+            return self._tool_response(
+                payload, context, intent, ToolName.CREATE_PAYMENT_DRAFT,
+                {"client_id": payload.client_id, "validated_payment": payment},
+                "Проверяю реквизиты и подготавливаю платёжный черновик. Отправка не выполняется.",
             )
 
         if intent is AgentIntent.PAYMENT_SUBMISSION_REQUEST:
@@ -253,6 +368,25 @@ class AgentOrchestrator:
             AgentStatus.FAILED,
             "Не удалось безопасно определить следующий шаг.",
         )
+
+    def _confirmation_response(
+        self,
+        payload: AgentInput,
+        context: AgentContext,
+        question: str,
+    ) -> tuple[AgentResponse, AgentContext]:
+        response = AgentResponse(
+            session_id=payload.session_id,
+            request_id=payload.request_id,
+            status=AgentStatus.AWAITING_CONFIRMATION,
+            assistant_message=question,
+            intent=AgentIntent.PREPARE_NEW_PAYMENT,
+            slots=context.collected_slots,
+            required_fields=["payment_confirmation"],
+            actions=[AgentAction(action_type="ask_clarification", question=question)],
+            workflow_id=context.workflow_id,
+        )
+        return response, context
 
     def _clarification(
         self,

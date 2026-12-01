@@ -99,7 +99,7 @@ _DEFAULT_SPECS = (
     ToolSpec(
         ToolName.CREATE_PAYMENT_DRAFT,
         "Create a payment draft after required fields are validated.",
-        frozenset({AgentIntent.PREPARE_REPEAT_PAYMENT}),
+        frozenset({AgentIntent.PREPARE_NEW_PAYMENT, AgentIntent.PREPARE_REPEAT_PAYMENT}),
         frozenset({"client_id", "validated_payment"}),
     ),
     ToolSpec(

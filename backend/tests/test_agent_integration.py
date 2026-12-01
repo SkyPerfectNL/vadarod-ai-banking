@@ -52,7 +52,7 @@ class SyncASGITestClient:
 client = SyncASGITestClient(app)
 
 
-def test_executor_rejects_tool_outside_backend_allowlist():
+def test_payment_draft_tool_fails_closed_without_persistence_and_validated_fields():
     call = ToolCall(
         tool_name=ToolName.CREATE_PAYMENT_DRAFT,
         arguments={
@@ -68,7 +68,7 @@ def test_executor_rejects_tool_outside_backend_allowlist():
         )
     )
     assert result.success is False
-    assert result.error.code == "TOOL_NOT_ALLOWED"
+    assert result.error.code == "INVALID_PAYMENT_DRAFT"
 
 
 def test_executor_binds_tool_to_session_client():
@@ -120,8 +120,8 @@ def test_chat_runs_orchestrator_and_executor_and_persists_context(monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "completed"
-    assert body["data"]["type"] == "transaction"
-    assert body["data"]["transaction"]["id"] == "doc_synthetic_001"
+    assert body["data"]["type"] == "documents"
+    assert body["data"]["documents"][0]["id"] == "doc_synthetic_001"
     assert body["request_id"] == response.headers["X-Request-ID"]
 
     saved = app.state.store.get_session(session_id)
@@ -157,7 +157,7 @@ def test_chat_persists_clarification_context_between_messages(monkeypatch):
     )
     assert second.status_code == 200
     assert second.json()["status"] == "completed"
-    assert second.json()["data"]["type"] == "transaction"
+    assert second.json()["data"]["type"] == "documents"
 
 
 def test_chat_does_not_claim_success_when_banking_adapter_is_unconfigured(monkeypatch):

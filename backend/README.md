@@ -35,12 +35,23 @@ and `BANKING_API_TOKEN` to enable the HTTP adapter. Without both settings the
 adapter fails closed. The exact endpoint and payload mapping is documented in
 `API_MOCK_MAPPING.md`.
 
-Payment creation/fill methods are present in the adapter port, but they are not
-yet exposed as an AI tool. The organiser specification's example values for
-payment type, urgency, charges type and creator identity are not universal
-defaults; the app must obtain those from an authorized user/role mapping and
-validated form fields before enabling draft creation. Signing/submission is
-not implemented and remains outside the AI allow-list.
+For new BYN payments, the Orchestrator collects counterparty, amount, currency,
+payer IBAN and purpose before proposing `CREATE_PAYMENT_DRAFT`. Backend resolves
+the payer account and counterparty against the authenticated client's bank data,
+then performs the organiser's POST create + PATCH fill calls and stores a masked
+local review record. The draft is returned for user review only.
+
+Configure these server-side values; none may be supplied by the LLM:
+- `BANKING_CUSTOMER_CREATOR_ID`
+- `BANKING_PAYMENT_TYPE`
+- `BANKING_PAYMENT_URGENCY`
+- `BANKING_CHARGES_TYPE`
+
+The example values in the organiser documents are not assumed as universal defaults.
+The AI draft action requires trusted middleware to set
+`request.state.authenticated_client_id` or an app-level
+`client_identity_resolver`; the chat JSON `client_id` is not authentication.
+Signing/submission is not implemented and remains outside the AI allow-list.
 
 ## Persistence and payment safety
 
@@ -50,8 +61,7 @@ payment fields and draft version; changing a reviewed draft invalidates the fing
 A single-use submission claim prevents concurrent/replayed confirmation attempts.
 Audit metadata redacts sensitive fields. The LLM has no confirmation/signing tool.
 
-The persistence layer is unit-tested but organiser-specific bank HTTP requests are not
-implemented yet.
+All upstream HTTP tests use synthetic MockTransport fixtures. No signing or submission call is implemented.
 
 ## Tests
 
@@ -63,7 +73,4 @@ GitHub Actions runs this suite for backend pull requests.
 
 ## Blocking input
 
-Do not implement organiser HTTP calls until the exact eight API specification DOCX files
-are available and transcribed into the repository's `API_MOCK_MAPPING.md`. The current
-repository includes only the archive inventory, not the DOCX contents. In particular,
-do not guess paths, methods, headers, payload properties, status enums or signing data.
+Do not enable the integration against a live endpoint until the organiser's mock base URL and JWT are supplied. The create/fill contracts are transcribed in `API_MOCK_MAPPING.md`; signing remains deliberately out of scope.
