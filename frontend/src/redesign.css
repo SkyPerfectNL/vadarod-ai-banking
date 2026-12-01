@@ -739,86 +739,120 @@ html, body, .od-shell { background: #090909; color: #f3f3f3; }
 }
 
 
-/* VADAROD editorial typography: a restrained double-imprint, not a generic glass UI. */
-:root {
-  font-family: "Manrope", "IBM Plex Sans", sans-serif;
+
+
+/* Typography and surfaces: one restrained family, consistent across the workspace. */
+:root,
+body,
+button,
+input,
+.od-shell,
+.od-shell * {
+  font-family: "Inter", Arial, sans-serif !important;
   font-kerning: normal;
-  font-feature-settings: "ss01" on, "cv11" on;
+  font-feature-settings: normal;
+  font-variant-numeric: tabular-nums;
 }
 .od-brand {
-  font-family: "Manrope", sans-serif;
-  font-size: 13px;
+  font-family: "Inter", Arial, sans-serif !important;
   font-weight: 800;
-  letter-spacing: .17em;
-  text-shadow: 1px 1px 0 rgba(255,255,255,.9), 2px 2px 0 rgba(211,42,52,.24);
+  letter-spacing: .12em;
+  text-shadow: none;
 }
-.od-brand small {
-  font-family: "IBM Plex Mono", monospace;
-  letter-spacing: .2em;
-}
-.od-page-head h1,
-.od-section-head h2,
-.od-modal h2 {
-  font-family: "Cormorant Garamond", "Times New Roman", serif;
-  font-weight: 600;
-  letter-spacing: -.035em;
-}
-.od-page-head h1 {
-  font-size: clamp(35px, 3.2vw, 46px);
-  line-height: .98;
-  color: #24292b;
-  text-shadow:
-    1px 1px 0 rgba(255,255,255,.95),
-    2px 2px 0 rgba(203,35,48,.19),
-    4px 5px 13px rgba(28,31,32,.10);
-}
-.od-section-head h2 {
-  font-size: 22px;
-  line-height: 1;
-  text-shadow: 1px 1px 0 rgba(255,255,255,.85), 2px 2px 0 rgba(203,35,48,.13);
-}
-.od-modal h2 {
-  font-size: 30px;
-  line-height: 1;
-  text-shadow: 1px 1px 0 rgba(255,255,255,.9), 2px 2px 0 rgba(203,35,48,.12);
-}
-.od-command-label strong,
-.od-pending h3,
-.od-safety strong {
-  font-family: "Manrope", sans-serif;
-  letter-spacing: -.025em;
-}
-.od-balance-value {
-  font-family: "Manrope", sans-serif;
-  font-weight: 700;
-  letter-spacing: -.075em;
-  text-shadow: 1px 1px 0 rgba(255,255,255,.8), 2px 2px 0 rgba(207,40,52,.15);
-  font-variant-numeric: lining-nums tabular-nums;
-}
-.od-pending-amount {
-  font-family: "Manrope", sans-serif;
-  font-weight: 700;
-  letter-spacing: -.055em;
-}
-.od-table th,
+.od-brand small,
 .od-overline,
 .od-environment,
 .od-date,
 .od-date-cell,
 .od-party small,
 .od-amount,
-.od-footer {
-  font-family: "IBM Plex Mono", monospace;
+.od-footer,
+.od-table th {
+  font-family: "Inter", Arial, sans-serif !important;
+  letter-spacing: .045em;
 }
+.od-page-head h1,
+.od-section-head h2,
+.od-modal h2 {
+  font-family: "Inter", Arial, sans-serif !important;
+  font-weight: 650;
+  letter-spacing: -.035em;
+  line-height: 1.12;
+  text-shadow: none;
+}
+.od-page-head h1 { color: #f3f1f1; }
+.od-section-head h2 { color: #ece8e8; }
+.od-modal h2 { color: #f3eeee; }
+.od-balance-value,
+.od-pending-amount {
+  font-family: "Inter", Arial, sans-serif !important;
+  font-weight: 700;
+  letter-spacing: -.045em;
+  text-shadow: none;
+}
+.od-command-label strong,
+.od-command-label small,
 .od-command-form input,
-.od-search input,
+.od-command-form button,
+.od-shortcuts button,
 .od-table td,
-.od-page-head p,
+.od-table th,
+.od-search input,
+.od-modal *,
 .od-user,
-.od-shortcuts button {
-  font-family: "Manrope", sans-serif;
+.od-page-head p {
+  font-family: "Inter", Arial, sans-serif !important;
 }
-@media (max-width: 700px) {
-  .od-page-head h1 { font-size: 37px; }
-  .od-section-head h2 { font-size: 20px; }
+
+/* Replace the bright input panel with a dark translucent control. */
+.od-command-form {
+  background: rgba(12, 12, 14, .78) !important;
+  border: 1px solid rgba(226, 65, 75, .42) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.035);
+  backdrop-filter: blur(14px);
 }
+.od-command-form input {
+  color: #f3eeee !important;
+}
+.od-command-form input::placeholder {
+  color: #8f8587 !important;
+}
+.od-command-form:focus-within {
+  background: rgba(18, 14, 15, .92) !important;
+  border-color: #e52d38 !important;
+}
+.od-command-form button {
+  background: #e52d38 !important;
+  color: #fff !important;
+}
+.od-command-form button:hover {
+  background: #ff424c !important;
+}
+.od-search {
+  background: rgba(18, 17, 18, .86) !important;
+  border-color: #493236 !important;
+}
+.od-search input { color: #f1e9ea !important; }
+.od-search input::placeholder { color: #887b7e !important; }
+
+/* Keep the review dialog inside the same black-red visual language. */
+.od-modal {
+  color: #f0e9ea;
+  background: rgba(20, 17, 18, .97) !important;
+  border: 1px solid #55363a;
+  border-radius: 18px;
+  box-shadow: 0 24px 80px #000d, 0 0 36px #e52d3818;
+}
+.od-modal-head button { color: #c9babc; }
+.od-modal-intro,
+.od-payment-details dt,
+.od-confirmed p { color: #a99b9e; }
+.od-payment-details { border-top-color: #493438; }
+.od-payment-details>div { border-bottom-color: #38292c; }
+.od-payment-details dd { color: #eee5e6; }
+.od-secondary {
+  border-color: #594247;
+  background: #211a1c;
+  color: #e7dfe0;
+}
+.od-confirmed-mark { background: #482126; color: #ff777e; }
