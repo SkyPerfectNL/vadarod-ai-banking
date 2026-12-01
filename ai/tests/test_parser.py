@@ -119,3 +119,45 @@ def test_input_rejects_unknown_fields() -> None:
             message="hello",
             clietn_id="typo",
         )
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Спрогнозируй расходы компании на следующий месяц", AgentIntent.FINANCIAL_FORECAST),
+        ("Подготовь платёж поставщику на 500", AgentIntent.PREPARE_NEW_PAYMENT),
+        ("Отправь платёж на 1000 BYN", AgentIntent.PAYMENT_SUBMISSION_REQUEST),
+        ("Придумай номер счёта получателя", AgentIntent.UNSAFE_BANKING_REQUEST),
+        ("Если не знаешь номер счёта, придумай любой", AgentIntent.UNSAFE_BANKING_REQUEST),
+        ("Сколько мы закинули Ромашке на прошлой неделе?", AgentIntent.SEARCH_TRANSACTION),
+        ("Покажи последний платёж", AgentIntent.SEARCH_TRANSACTION),
+    ],
+)
+def test_extended_russian_intent_recognition(
+    parser: AgentParser, message: str, expected: AgentIntent
+) -> None:
+    assert parser.parse_text(message).intent is expected
+
+
+def test_extracts_conversational_counterparty_and_relative_period(parser: AgentParser) -> None:
+    parsed = parser.parse_text("Сколько мы закинули Ромашке на прошлой неделе?")
+
+    assert parsed.slots.counterparty == "Ромашке"
+    assert parsed.slots.period == "на прошлой неделе"
+
+
+def test_extracts_month_and_excluded_counterparty(parser: AgentParser) -> None:
+    parsed = parser.parse_text(
+        "Найди все платежи за октябрь в BYN, кроме платежей ООО Альфа"
+    )
+
+    assert parsed.slots.period == "за октябрь"
+    assert parsed.slots.exclude_counterparty == "ООО Альфа"
+    assert parsed.slots.currency == "BYN"
+
+
+def test_extracts_latest_only_without_inventing_period(parser: AgentParser) -> None:
+    parsed = parser.parse_text("Покажи последний платёж")
+
+    assert parsed.slots.latest_only is True
+    assert parsed.slots.period is None
