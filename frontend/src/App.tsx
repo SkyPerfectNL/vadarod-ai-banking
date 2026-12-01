@@ -45,7 +45,7 @@ function App() {
         <button className={view==="payments"?"active":""} onClick={()=>setView("payments")}>Платежи</button>
         <button className={view==="analytics"?"active":""} onClick={()=>setView("analytics")}>Аналитика</button>
       </nav>
-      <div className="od-header-right"><span className="od-environment">СЧЁТ · BYN</span><span className="od-avatar">АК</span><span className="od-user">Алексей К.</span></div>
+      <div className="od-header-right"><span className="od-environment">DEMO · SYNTHETIC DATA</span></div>
     </header>
     <main className="od-main">
       <div className="od-page-head">
