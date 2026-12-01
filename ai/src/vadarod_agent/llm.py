@@ -256,3 +256,135 @@ class OpenAIResponsesProvider:
                 ):
                     return part["text"].strip()
         return None
+
+
+
+@dataclass(frozen=True)
+class GeminiChatCompletionsConfig:
+    api_key: str
+    model: str = "gemini-3.8-flash"
+    base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    timeout_seconds: float = 12.0
+    max_tokens: int = 400
+
+    @classmethod
+    def from_env(cls) -> "GeminiChatCompletionsConfig | None":
+        api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            return None
+
+        return cls(
+            api_key=api_key,
+            model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip(),
+            base_url=os.getenv(
+                "GEMINI_BASE_URL",
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+            ).rstrip("/"),
+            timeout_seconds=float(os.getenv("GEMINI_TIMEOUT_SECONDS", "12")),
+        )
+
+
+class GeminiChatCompletionsProvider:
+    """Gemini API adapter using Google's documented OpenAI-compatible endpoint."""
+
+    def __init__(
+        self,
+        config: GeminiChatCompletionsConfig,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        if not config.api_key:
+            raise ValueError("GEMINI_API_KEY is required")
+        if not config.model:
+            raise ValueError("GEMINI_MODEL must not be empty")
+        self._config = config
+        self._transport = transport
+
+    @classmethod
+    def from_env(cls) -> "GeminiChatCompletionsProvider | None":
+        config = GeminiChatCompletionsConfig.from_env()
+        return cls(config) if config is not None else None
+
+    async def understand(self, message: str) -> ParsedMessage:
+        request_body = {
+            "model": self._config.model,
+            "messages": [
+                {"role": "system", "content": _SYSTEM_INSTRUCTIONS},
+                {"role": "user", "content": message},
+            ],
+            "temperature": 0.1,
+            "max_tokens": self._config.max_tokens,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "vadarod_message_understanding",
+                    "strict": True,
+                    "schema": _RESPONSE_SCHEMA,
+                },
+            },
+        }
+        headers = {
+            "Authorization": f"Bearer {self._config.api_key}",
+            "Content-Type": "application/json",
+        }
+
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(self._config.timeout_seconds),
+                transport=self._transport,
+            ) as client:
+                response = await client.post(
+                    f"{self._config.base_url}/chat/completions",
+                    headers=headers,
+                    json=request_body,
+                )
+                response.raise_for_status()
+                payload = response.json()
+        except httpx.HTTPStatusError as exc:
+            raise LLMProviderError(
+                f"Gemini API returned HTTP {exc.response.status_code}"
+            ) from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise LLMProviderError("Gemini API request failed") from exc
+
+        try:
+            choice = payload["choices"][0]
+            message_data = choice["message"]
+            if message_data.get("refusal"):
+                raise LLMProviderError("Gemini refused the message")
+            raw_text = message_data.get("content")
+            if not isinstance(raw_text, str) or not raw_text.strip():
+                raise LLMProviderError("Gemini response contained no structured output")
+
+            data = json.loads(raw_text)
+            intent = AgentIntent(data["intent"])
+            slots_data = data["slots"]
+            if not isinstance(slots_data, dict):
+                raise TypeError("slots must be an object")
+
+            currency = slots_data.get("currency")
+            if isinstance(currency, str):
+                currency_aliases = {
+                    "€": "EUR",
+                    "евро": "EUR",
+                    "$": "USD",
+                    "доллар": "USD",
+                    "доллары": "USD",
+                    "белорусский рубль": "BYN",
+                    "белорусские рубли": "BYN",
+                }
+                slots_data["currency"] = currency_aliases.get(
+                    currency.casefold(), currency.upper()
+                )
+
+            if isinstance(slots_data.get("amount"), str):
+                slots_data["amount"] = slots_data["amount"].replace(",", ".")
+
+            slots = AgentSlots.model_validate(slots_data)
+            return ParsedMessage(intent=intent, slots=slots)
+        except LLMProviderError:
+            raise
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise LLMProviderError(
+                "Gemini response did not match the agent schema"
+            ) from exc
