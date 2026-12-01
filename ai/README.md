@@ -7,6 +7,7 @@ Owner: AI Engineer.
 - Deterministic parser for the four required intents and candidate slots.
 - Multi-turn context manager for focused clarification replies.
 - Deterministic orchestrator that emits only allow-listed internal Backend tool calls.
+- `ToolRegistry` that checks intent permissions, required/extra arguments and normalized filter values.
 - Optional async LLM provider through the provider-neutral `LLMProvider` interface.
 - OpenAI Responses API adapter with strict JSON Schema output.
 - Safe fallback to deterministic parsing when the LLM is not configured or the provider call/schema validation fails.
@@ -46,6 +47,6 @@ Per the team's organiser clarification, team-generated synthetic hackathon data 
 
 ## Provider extension
 
-Other models/providers can be added by implementing the `LLMProvider` protocol in `llm.py` (or a separate provider module). Keep the normalized output as `ParsedMessage` and preserve deterministic financial parsing. The current implementation includes the OpenAI adapter only.
+Other models/providers can be added by implementing the `LLMProvider` protocol in `llm.py` (or a separate provider module). Keep the normalized output as `ParsedMessage` and preserve deterministic financial parsing. The current implementation includes the OpenAI adapter only. A GitHub Actions workflow runs the AI test suite on pushes and pull requests.
 
 Tools may search and prepare drafts, but must never confirm, sign or submit a payment.
