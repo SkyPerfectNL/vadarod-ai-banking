@@ -155,7 +155,7 @@ def test_chat_rejects_session_owned_by_another_client():
     )
 
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "SESSION_CLIENT_MISMATCH"
+    assert response.json()["error"]["code"] == "CLIENT_IDENTITY_MISMATCH"
 
 
 def test_activity_endpoint_returns_structured_events():
