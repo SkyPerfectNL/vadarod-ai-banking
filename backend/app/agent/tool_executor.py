@@ -37,6 +37,35 @@ class UnavailableBankingAdapter:
         )
 
 
+def _normalize_adapter_items(tool_name: ToolName, items: Any) -> list[dict[str, Any]]:
+    """Project untrusted adapter rows onto operation-specific public fields."""
+    if not isinstance(items, list):
+        raise TypeError("Banking adapter returned an invalid collection")
+    allowed = (
+        {"id", "date", "amount", "currency", "counterparty_name", "purpose", "source"}
+        if tool_name is ToolName.SEARCH_DOCUMENTS
+        else {"id", "name", "currency", "balance", "source"}
+    )
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise TypeError("Banking adapter returned an invalid row")
+        identifier = item.get("id")
+        if not isinstance(identifier, (str, int)) or isinstance(identifier, bool):
+            raise TypeError("Banking adapter row has no valid identifier")
+        row: dict[str, Any] = {"id": str(identifier)}
+        for key in allowed - {"id"}:
+            value = item.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, (str, int, float, bool)) or isinstance(value, bool) and key in {"amount", "balance"}:
+                raise TypeError("Banking adapter returned a non-scalar field")
+            if isinstance(value, str) and len(value) > 500:
+                raise TypeError("Banking adapter returned an oversized field")
+            row[key] = value
+        normalized.append(row)
+    return normalized
+
 class ToolExecutor:
     """Validate and execute the backend-supported subset of agent tools."""
 
@@ -93,16 +122,8 @@ class ToolExecutor:
                     "Этот инструмент не разрешён на стороне Backend.",
                 )
 
-            if not isinstance(items, list) or any(
-                not isinstance(item, dict) for item in items
-            ):
-                raise TypeError("Banking adapter returned an invalid collection")
-
-            source_ids = [
-                str(item["id"])
-                for item in items
-                if isinstance(item.get("id"), (str, int))
-            ]
+            items = _normalize_adapter_items(validated.tool_name, items)
+            source_ids = [item["id"] for item in items]
             return ToolResult(
                 tool_call_id=validated.tool_call_id,
                 tool_name=validated.tool_name,
