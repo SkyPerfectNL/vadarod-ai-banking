@@ -202,7 +202,6 @@ class ToolExecutor:
             {"enumName": "CHARGES_TYPE", "value": charges_type},
             {"enumName": "COMMON_COLUMNS_DOC_DATE", "value": now.astimezone().strftime("%d.%m.%Y")},
             {"enumName": "COMMON_COLUMNS_DOC_NUMBER", "value": now.strftime("%Y%m%d%H%M%S")},
-            {"enumName": "COMMON_COLUMNS_CUSTOMER_UNP", "value": str(profile["unp"])},
             {"enumName": "COMMON_COLUMNS_CUSTOMER_ACCOUNT", "value": account_id},
             {"enumName": "COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE", "value": "933"},
             {"enumName": "COMMON_COLUMNS_CONTRAGENT", "value": str(cp["name"])},
