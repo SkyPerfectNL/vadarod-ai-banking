@@ -15,7 +15,14 @@ from .models import (
     ToolResult,
 )
 from .context import AgentContextManager
-from .llm import LLMProvider, LLMProviderError, OpenAIResponsesConfig, OpenAIResponsesProvider
+from .llm import (
+    GeminiChatCompletionsConfig,
+    GeminiChatCompletionsProvider,
+    LLMProvider,
+    LLMProviderError,
+    OpenAIResponsesConfig,
+    OpenAIResponsesProvider,
+)
 from .orchestrator import AgentOrchestrator
 from .parser import AgentParser
 from .tool_registry import ToolRegistry, ToolRegistryError, ToolSpec
@@ -30,6 +37,8 @@ __all__ = [
     "AgentParser",
     "AgentResponse",
     "AgentSlots",
+    "GeminiChatCompletionsConfig",
+    "GeminiChatCompletionsProvider",
     "LLMProvider",
     "LLMProviderError",
     "OpenAIResponsesConfig",
