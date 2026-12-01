@@ -62,7 +62,10 @@ _EMAIL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _PHONE_PATTERN = re.compile(
-    r"(?<!\w)(?:\+\s?\d{1,3}[ .()-]?)?(?:\d[ .()-]?){8,14}\d(?!\w)"
+    r"(?<!\w)(?:"
+    r"\+\s?\d{1,3}[ .()-]?(?:\d[ .()-]?){7,13}\d"
+    r"|\(?\d{2,4}\)?[ .-]\d{2,4}[ .-]\d{2,4}"
+    r")(?!\w)"
 )
 _PERSONAL_DATA_LABEL_PATTERN = re.compile(
     r"\b(?:фио|паспорт\w*|личн\w*\s+данн\w*|дата\s+рожд\w*|"
