@@ -721,7 +721,7 @@ class AgentOrchestrator:
         # inclusion decision for each document. Never infer debit/credit from purpose,
         # counterparty or document type.
         evidence_complete = bool(documents) and all(
-            item.get("included_in_forecast") in {True, False}
+            type(item.get("included_in_forecast")) is bool
             and item.get("direction") in {"inflow", "outflow"}
             for item in documents
         )
