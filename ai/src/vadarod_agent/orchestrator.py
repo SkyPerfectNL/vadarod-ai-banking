@@ -117,6 +117,9 @@ class AgentOrchestrator:
                     "Кому был адресован исходный платёж?",
                     "counterparty",
                 )
+            filters = slots.model_dump(exclude_none=True)
+            if "amount" in filters:
+                filters["amount"] = str(filters["amount"])
             return self._tool_response(
                 payload,
                 context,
@@ -124,7 +127,7 @@ class AgentOrchestrator:
                 ToolName.SEARCH_DOCUMENTS,
                 {
                     "client_id": payload.client_id,
-                    "filters": slots.model_dump(exclude_none=True),
+                    "filters": filters,
                 },
                 "Ищу исходный платёж. Сам платёж пока не создаётся и не отправляется.",
             )
