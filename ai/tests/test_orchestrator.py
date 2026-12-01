@@ -1,5 +1,7 @@
-from vadarod_agent import AgentContext, AgentInput, AgentIntent, AgentOrchestrator
+from vadarod_agent import AgentContext, AgentInput, AgentIntent, AgentOrchestrator, ParsedMessage, AgentSlots
+from vadarod_agent.llm import LLMProviderError
 from vadarod_agent.models import AgentStatus, ToolName
+import asyncio
 
 
 def _input(message: str, context: AgentContext | None = None) -> AgentInput:
@@ -126,3 +128,37 @@ def test_explain_last_action_fails_closed_without_audit_context() -> None:
 
     assert response.status is AgentStatus.FAILED
     assert "audit trace" in response.assistant_message
+
+
+
+def test_async_orchestrator_uses_configured_llm_provider() -> None:
+    class FakeProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            assert message == "pokaži transakcije za prošli kvartal"
+            return ParsedMessage(
+                intent=AgentIntent.SEARCH_TRANSACTION,
+                slots=AgentSlots(period="za prošli kvartal"),
+            )
+
+    orchestrator = AgentOrchestrator(llm_provider=FakeProvider())
+    response, context = asyncio.run(
+        orchestrator.plan_async(_input("pokaži transakcije za prošli kvartal"))
+    )
+
+    assert response.status is AgentStatus.PROCESSING
+    assert context.collected_slots.period == "za prošli kvartal"
+    assert response.actions[0].tool_call.tool_name is ToolName.SEARCH_DOCUMENTS
+
+
+def test_async_orchestrator_falls_back_when_llm_provider_fails() -> None:
+    class BrokenProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise LLMProviderError("simulated provider outage")
+
+    orchestrator = AgentOrchestrator(llm_provider=BrokenProvider())
+    response, _ = asyncio.run(
+        orchestrator.plan_async(_input("Найди операцию за ноябрь"))
+    )
+
+    assert response.intent is AgentIntent.SEARCH_TRANSACTION
+    assert response.status is AgentStatus.PROCESSING
