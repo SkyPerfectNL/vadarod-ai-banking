@@ -45,7 +45,7 @@ def test_search_requests_missing_period_then_uses_plain_clarification_answer() -
 def test_repeat_payment_asks_for_counterparty_and_preserves_intent() -> None:
     orchestrator = AgentOrchestrator()
 
-    first_response, first_context = orchestrator.plan(_input("Повтори последний платёж"))
+    first_response, first_context = orchestrator.plan(_input("Повтори платёж"))
     assert first_response.status is AgentStatus.NEEDS_CLARIFICATION
     assert first_context.active_intent is AgentIntent.PREPARE_REPEAT_PAYMENT
     assert first_context.pending_field == "counterparty"
@@ -111,7 +111,7 @@ def test_amount_without_currency_requests_currency_before_search() -> None:
 
 def test_irrelevant_message_does_not_silently_fill_counterparty() -> None:
     orchestrator = AgentOrchestrator()
-    _, context = orchestrator.plan(_input("Повтори последний платёж"))
+    _, context = orchestrator.plan(_input("Повтори платёж"))
 
     response, next_context = orchestrator.plan(_input("привет", context))
     assert response.status is AgentStatus.NEEDS_CLARIFICATION
