@@ -57,6 +57,44 @@ _BANKING_TEXT_PATTERN = re.compile(
 _CARD_NUMBER_PATTERN = re.compile(
     r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"
 )
+_EMAIL_PATTERN = re.compile(
+    r"(?<![\w.+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}(?![\w.-])",
+    re.IGNORECASE,
+)
+_PHONE_PATTERN = re.compile(
+    r"(?<!\w)(?:\+\s?\d{1,3}[ .()-]?)?(?:\d[ .()-]?){8,14}\d(?!\w)"
+)
+_PERSONAL_DATA_LABEL_PATTERN = re.compile(
+    r"\b(?:фио|паспорт\w*|личн\w*\s+данн\w*|дата\s+рожд\w*|"
+    r"адрес\w*|телефон\w*|e-mail|email|электронн\w+\s+почт\w*)\b",
+    re.IGNORECASE,
+)
+_SECRET_ASSIGNMENT_PATTERN = re.compile(
+    r"\b[\w.-]*(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|"
+    r"password|парол[ья]|секретн\w*\s+ключ)\b\s*(?::|=)?\s*"
+    r"['\"]?[A-Za-z0-9_./+=:-]{6,}",
+    re.IGNORECASE,
+)
+_KNOWN_SECRET_TOKEN_PATTERN = re.compile(
+    r"\b(?:sk-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|"
+    r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
+    r"xox[baprs]-[A-Za-z0-9-]{16,}|AKIA[A-Z0-9]{16}|"
+    r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b"
+)
+
+
+def _contains_sensitive_user_data(message: str) -> bool:
+    """Conservatively keep common personal data and credentials out of public LLMs."""
+    return any(
+        pattern.search(message) is not None
+        for pattern in (
+            _EMAIL_PATTERN,
+            _PHONE_PATTERN,
+            _PERSONAL_DATA_LABEL_PATTERN,
+            _SECRET_ASSIGNMENT_PATTERN,
+            _KNOWN_SECRET_TOKEN_PATTERN,
+        )
+    )
 
 
 def _requires_local_understanding(payload: AgentInput, parsed: ParsedMessage) -> bool:
@@ -76,6 +114,7 @@ def _requires_local_understanding(payload: AgentInput, parsed: ParsedMessage) ->
         for value in parsed.slots.model_dump().values()
     )
     contains_banking_language = _BANKING_TEXT_PATTERN.search(payload.message) is not None
+    contains_sensitive_data = _contains_sensitive_user_data(payload.message)
 
     return (
         parsed.intent in _BANKING_INTENTS
@@ -85,6 +124,7 @@ def _requires_local_understanding(payload: AgentInput, parsed: ParsedMessage) ->
         or contains_card_number
         or contains_explicit_money
         or contains_banking_language
+        or contains_sensitive_data
     )
 
 
@@ -122,7 +162,7 @@ class AgentOrchestrator:
         if _requires_local_understanding(payload, deterministic):
             # Do not log message text, account identifiers, counterparties or amounts.
             logger.debug(
-                "Banking or sensitive financial input kept local request_id=%s",
+                "Banking or sensitive input kept local request_id=%s",
                 payload.request_id,
             )
             return self._plan_parsed(payload, deterministic)

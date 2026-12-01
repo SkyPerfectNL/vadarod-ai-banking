@@ -369,3 +369,23 @@ def test_async_orchestrator_keeps_card_number_like_text_local() -> None:
 
     assert response.status is AgentStatus.NEEDS_CLARIFICATION
     assert response.intent is None
+
+
+
+def test_async_orchestrator_keeps_personal_data_and_credentials_out_of_public_llm() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("personal data or credentials must not be sent to the LLM")
+
+    sensitive_messages = (
+        "Подготовь письмо для ivanov@example.com",
+        "Мой телефон: +375 (29) 123-45-67",
+        "Паспортные данные: серия MP, номер 1234567",
+        "GROQ_API_KEY=synthetic-secret-value-123456",
+        "Пароль: synthetic-password-123",
+        "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+    )
+
+    for message in sensitive_messages:
+        orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+        asyncio.run(orchestrator.plan_async(_input(message)))
