@@ -83,7 +83,7 @@ class AgentOrchestrator:
             and active_intent in banking_intents
         )
         contains_iban = bool(
-            re.search(r"\\bBY\\d{2}[A-Z]{4}\\d{20}\\b", payload.message, re.IGNORECASE)
+            re.search(r"\bBY\d{2}[A-Z]{4}\d{20}\b", payload.message, re.IGNORECASE)
         )
         if (
             deterministic.intent in banking_intents
