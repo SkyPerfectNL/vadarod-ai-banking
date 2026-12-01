@@ -295,16 +295,18 @@ async def chat(payload: ChatRequest, request: Request):
         workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
         next_context = next_context.model_copy(update={"workflow_id": workflow_id})
         agent_response = agent_response.model_copy(update={"workflow_id": workflow_id})
-        store.create_workflow(
-            workflow_id=workflow_id,
-            session_id=payload.session_id,
-            intent=agent_response.intent.value if agent_response.intent else "unknown",
-            status="processing",
-        )
+        if session.get("context", {}).get("workflow_id") != workflow_id:
+            store.create_workflow(
+                workflow_id=workflow_id,
+                session_id=payload.session_id,
+                intent=agent_response.intent.value if agent_response.intent else "unknown",
+                status="processing",
+            )
         store.update_workflow(
             workflow_id,
             collected_slots=next_context.collected_slots.model_dump(mode="json"),
             current_step="tool_execution",
+            status="processing",
         )
 
         result = await request.app.state.tool_executor.execute(
