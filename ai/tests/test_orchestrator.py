@@ -231,7 +231,15 @@ def test_new_payment_collects_required_fields_before_creating_draft() -> None:
     assert context.pending_field == "purpose"
 
     response, context = orchestrator.plan(_input("Оплата по договору №15", context))
+    assert response.status is AgentStatus.AWAITING_CONFIRMATION
+    assert context.payment_confirmation_pending is True
+    assert all(action.action_type != "call_tool" for action in response.actions)
+    assert "ООО АСТРА" in response.assistant_message
+    assert "5000 BYN" in response.assistant_message
+
+    response, context = orchestrator.plan(_input("да", context))
     assert response.status is AgentStatus.PROCESSING
+    assert context.payment_confirmation_pending is True
     call = response.actions[0].tool_call
     assert call is not None
     assert call.tool_name is ToolName.CREATE_PAYMENT_DRAFT
@@ -242,6 +250,48 @@ def test_new_payment_collects_required_fields_before_creating_draft() -> None:
         "currency": "BYN",
         "purpose": "Оплата по договору №15",
     }
+
+
+def test_new_payment_is_cancelled_without_creating_a_draft() -> None:
+    orchestrator = AgentOrchestrator()
+    context = AgentContext(
+        active_intent=AgentIntent.PREPARE_NEW_PAYMENT,
+        collected_slots=AgentSlots(
+            counterparty="ООО АСТРА",
+            amount="5000",
+            currency="BYN",
+            account="BY69BPSB30121159460179330000",
+            purpose="Оплата по договору №15",
+        ),
+        payment_confirmation_pending=True,
+    )
+
+    response, next_context = orchestrator.plan(_input("нет", context))
+
+    assert response.status is AgentStatus.COMPLETED
+    assert next_context.payment_confirmation_pending is False
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_new_payment_does_not_create_draft_on_ambiguous_confirmation() -> None:
+    orchestrator = AgentOrchestrator()
+    context = AgentContext(
+        active_intent=AgentIntent.PREPARE_NEW_PAYMENT,
+        collected_slots=AgentSlots(
+            counterparty="ООО АСТРА",
+            amount="5000",
+            currency="BYN",
+            account="BY69BPSB30121159460179330000",
+            purpose="Оплата по договору №15",
+        ),
+        payment_confirmation_pending=True,
+    )
+
+    response, next_context = orchestrator.plan(_input("может быть", context))
+
+    assert response.status is AgentStatus.AWAITING_CONFIRMATION
+    assert next_context.payment_confirmation_pending is True
+    assert all(action.action_type != "call_tool" for action in response.actions)
 
 
 def test_submission_request_never_creates_a_tool_call() -> None:
