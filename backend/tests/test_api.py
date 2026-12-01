@@ -1,11 +1,38 @@
 import re
 
-from fastapi.testclient import TestClient
+import asyncio
+import re
+
+import httpx
 
 from app.main import app
 
 
-client = TestClient(app)
+class SyncASGITestClient:
+    """Small synchronous wrapper without Starlette's deprecated httpx TestClient."""
+
+    def __init__(self, application):
+        self.application = application
+
+    def request(self, method, url, **kwargs):
+        async def send():
+            transport = httpx.ASGITransport(app=self.application)
+            async with httpx.AsyncClient(
+                transport=transport,
+                base_url="http://testserver",
+            ) as client:
+                return await client.request(method, url, **kwargs)
+
+        return asyncio.run(send())
+
+    def get(self, url, **kwargs):
+        return self.request("GET", url, **kwargs)
+
+    def post(self, url, **kwargs):
+        return self.request("POST", url, **kwargs)
+
+
+client = SyncASGITestClient(app)
 
 
 def test_health_returns_correlation_id():
