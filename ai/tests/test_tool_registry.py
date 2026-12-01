@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 import pytest
 
 from vadarod_agent.models import AgentIntent, ToolName
@@ -57,7 +55,7 @@ def test_registry_rejects_invalid_money_filters(amount: str) -> None:
 
 
 def test_registry_rejects_currency_that_is_not_iso_code() -> None:
-    with pytest.raises(ToolRegistryError, match="ISO 4217"):
+    with pytest.raises(ToolRegistryError, match="three-letter uppercase"):
         ToolRegistry().create_call(
             ToolName.SEARCH_DOCUMENTS,
             AgentIntent.SEARCH_TRANSACTION,
