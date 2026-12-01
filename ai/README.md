@@ -8,24 +8,26 @@ Owner: AI Engineer.
 - Multi-turn context manager for focused clarification replies.
 - Deterministic orchestrator that emits only allow-listed internal Backend tool calls.
 - `ToolRegistry` that checks intent permissions, required/extra arguments and normalized filter values.
-- Optional async LLM provider through the provider-neutral `LLMProvider` interface.
-- Groq Responses API adapter using `openai/gpt-oss-20b` and strict JSON Schema output by default.
+- Provider-neutral async `LLMProvider` interface.
+- Google Gemini Chat Completions adapter using Google's OpenAI-compatible endpoint.
+- Gemini is preferred automatically when `GEMINI_API_KEY` is set; Groq/OpenAI Responses adapters remain available as alternatives.
 - Safe fallback to deterministic parsing when the LLM is not configured or the provider call/schema validation fails.
 
 The LLM only interprets the current user message. It does not choose arbitrary tools, construct HTTP requests, call banking endpoints, or confirm/sign/submit payments. Python orchestration chooses the next action, and Backend validates every tool request.
 
-## Configure Groq (free tier)
+## Configure Google Gemini (free tier)
 
-1. Create a GroqCloud account at https://console.groq.com.
-2. Create a secret key at https://console.groq.com/keys.
+1. Open [Google AI Studio API keys](https://aistudio.google.com/apikey).
+2. Sign in with a Google account and create an API key in a project.
 3. In the VS Code PowerShell terminal, set the key and model:
 
 ```powershell
-$env:GROQ_API_KEY = "your_groq_api_key"
-$env:GROQ_MODEL = "openai/gpt-oss-20b"
+$env:GEMINI_API_KEY = "your_gemini_api_key"
+$env:GEMINI_MODEL = "gemini-3.8-flash"
 ```
 
-The adapter uses `https://api.groq.com/openai/v1` automatically when `GROQ_API_KEY` is set. It uses Groq's Responses API and explicitly sets `store: false`.
+The adapter uses Google's OpenAI-compatible Chat Completions endpoint:
+`https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`.
 
 Then install and test from the repository root:
 
@@ -35,23 +37,37 @@ python -m pip install -e ".[dev]"
 python -m pytest -q
 ```
 
-The Python host can create the configured agent with `AgentOrchestrator.from_env()` and call `await orchestrator.plan_async(agent_input)`. The synchronous `plan()` method remains available for deterministic offline tests and fallback.
+The Python host creates the configured agent with `AgentOrchestrator.from_env()` and calls `await orchestrator.plan_async(agent_input)`. The synchronous `plan()` method remains available for deterministic offline tests and fallback.
 
 Optional environment variables:
-- `GROQ_MODEL` — Groq model identifier; defaults to `openai/gpt-oss-20b`.
-- `GROQ_BASE_URL` — API base URL; defaults to `https://api.groq.com/openai/v1`.
-- `OPENAI_TIMEOUT_SECONDS` — request timeout; defaults to 12 seconds.
+- `GEMINI_MODEL` — defaults to `gemini-3.8-flash`.
+- `GEMINI_BASE_URL` — defaults to `https://generativelanguage.googleapis.com/v1beta/openai`.
+- `GEMINI_TIMEOUT_SECONDS` — request timeout, defaults to 12 seconds.
 
-For compatibility, the adapter also accepts `OPENAI_API_KEY`, `OPENAI_MODEL` and `OPENAI_BASE_URL` when `GROQ_API_KEY` is not present.
+## Alternative providers
 
-Groq's Free tier has request/token rate limits; exact limits are visible in the account's Limits page and may change. A 429 response means the account has hit a limit. See https://console.groq.com/docs/rate-limits.
+If `GEMINI_API_KEY` is absent, `AgentOrchestrator.from_env()` falls back to the existing Responses-compatible provider configuration:
 
-## Data boundary
+```powershell
+$env:GROQ_API_KEY = "your_groq_api_key"
+$env:GROQ_MODEL = "openai/gpt-oss-20b"
+```
 
-Per the team's organiser clarification, team-generated synthetic hackathon data may be sent to the chosen LLM provider. Do not send real customer data, real account details, live credentials, API tokens, signatures or OTPs.
+Or for OpenAI:
+
+```powershell
+$env:OPENAI_API_KEY = "your_openai_api_key"
+$env:OPENAI_MODEL = "your_model_id"
+```
+
+## Free-tier and data notes
+
+Gemini API offers a free tier for eligible models, including Gemini 3.8 Flash at the time this configuration was added. Free-tier limits and model availability can change; check the current [Gemini API pricing page](https://ai.google.dev/gemini-api/docs/pricing).
+
+Google states that data sent through the free tier may be used to improve its products. Use only team-generated synthetic hackathon data. Never send real customer data, real account details, live credentials, API tokens, signatures or OTPs.
 
 ## Provider extension
 
-Other models/providers can be added by implementing the `LLMProvider` protocol in `llm.py` (or a separate provider module). Keep the normalized output as `ParsedMessage` and preserve deterministic financial parsing. The current implementation includes the Groq Responses adapter.
+Other models/providers can be added by implementing the `LLMProvider` protocol in `llm.py`. Keep the normalized output as `ParsedMessage` and preserve deterministic financial parsing.
 
 Tools may search and prepare drafts, but must never confirm, sign or submit a payment.
