@@ -88,6 +88,7 @@ class AgentContext(StrictModel):
         "purpose",
     ] | None = None
     workflow_id: str | None = Field(default=None, max_length=128)
+    payment_confirmation_pending: bool = False
 
 
 class AgentInput(StrictModel):
