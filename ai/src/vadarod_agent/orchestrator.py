@@ -44,7 +44,13 @@ _BANKING_INTENTS = frozenset(
 )
 # Accepts compact and human-formatted IBANs, e.g. BY00BANK... or BY00 BANK ....
 _IBAN_PATTERN = re.compile(
-    r"(?<![A-Z0-9])[A-Z]{2}\\s*\\d{2}(?:[\\s-]?[A-Z0-9]){11,30}(?![A-Z0-9])",
+    r"(?<![A-Z0-9])[A-Z]{2}\s*\d{2}(?:[\s-]?[A-Z0-9]){11,30}(?![A-Z0-9])",
+    re.IGNORECASE,
+)
+_BANKING_TEXT_PATTERN = re.compile(
+    r"\b(?:баланс|счет|сч[её]т|счет[ауеом]|сч[её]т[ауеом]|"
+    r"банк|банковск\w*|платеж\w*|перевод\w*|операци\w*|"
+    r"транзакци\w*|контрагент\w*|получател\w*|iban)\b",
     re.IGNORECASE,
 )
 
@@ -62,12 +68,19 @@ def _requires_local_understanding(payload: AgentInput, parsed: ParsedMessage) ->
         parsed.slots.amount is not None and parsed.slots.currency is not None
     )
 
+    has_financial_slots = any(
+        value is not None
+        for value in parsed.slots.model_dump().values()
+    )
+    contains_banking_language = _BANKING_TEXT_PATTERN.search(payload.message) is not None
+
     return (
         parsed.intent in _BANKING_INTENTS
         or pending_banking_clarification
-        or parsed.slots.account is not None
+        or has_financial_slots
         or contains_iban
         or contains_explicit_money
+        or contains_banking_language
     )
 
 
