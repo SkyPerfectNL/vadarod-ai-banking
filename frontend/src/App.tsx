@@ -53,18 +53,18 @@ function App() {
       {view==="desk" ? <>
         <section className="od-command">
           <div className="od-command-label"><div><strong>Банковский помощник</strong><small>Опишите задачу. Перед любым платежом потребуется ваше подтверждение.</small></div></div>
-          <form onSubmit={e=>{e.preventDefault();runQuery();}} className="od-command-form"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Например: найди последний платёж Северному потоку"/><button type="submit">Выполнить <span>↗</span></button></form>
+          <form onSubmit={e=>{e.preventDefault();runQuery();}} className="od-command-form"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Например: найди последний платёж Северному потоку"/><button type="submit">Выполнить</button></form>
           <div className="od-shortcuts"><span>БЫСТРЫЕ ЗАПРОСЫ</span><button onClick={()=>runQuery("Найди последний платёж Северному потоку")}>Последний платёж поставщику</button><button onClick={()=>runQuery("Покажи остаток и прогноз")}>Прогноз остатка</button><button onClick={()=>runQuery("Подготовь повторный платёж")}>Повторить платёж</button></div>
           {answer && <div className="od-answer"><span>РЕЗУЛЬТАТ</span><p>{answer}</p></div>}
         </section>
         <div className="od-work-grid">
           <section className="od-ledger">
-            <div className="od-section-head"><div><span className="od-overline">ДВИЖЕНИЕ СРЕДСТВ</span><h2>Последние операции</h2></div><button className="od-text-button" onClick={()=>setView("activity")}>Весь журнал ↗</button></div>
+            <div className="od-section-head"><div><span className="od-overline">ДВИЖЕНИЕ СРЕДСТВ</span><h2>Последние операции</h2></div><button className="od-text-button" onClick={()=>setView("activity")}>Весь журнал</button></div>
             <TransactionList rows={transactions.slice(0,5)} onSelect={()=>setView("activity")}/>
           </section>
           <aside className="od-rail">
             <section className="od-balance"><div className="od-overline">ДОСТУПНЫЙ ОСТАТОК</div><div className="od-balance-value">128 450<span>,80</span><small>BYN</small></div><div className="od-balance-foot"><span>Расчётный счёт ···· 4821</span><span>На 1 декабря</span></div><div className="od-balance-rule"/><div className="od-balance-pair"><span>Поступления за месяц</span><strong>+42 800,00</strong></div><div className="od-balance-pair"><span>Расходы за месяц</span><strong>−18 240,50</strong></div></section>
-            <section className="od-pending"><div className="od-overline">ТРЕБУЕТ ДЕЙСТВИЯ <b>01</b></div><h3>Черновик платежа</h3><div className="od-pending-party">ООО «Северный поток»</div><div className="od-pending-amount">4 850,00 <small>BYN</small></div><p>Поставка оборудования</p><button onClick={()=>setPaymentOpen(true)}>Проверить реквизиты <span>→</span></button><small className="od-note">Не отправлен. Требуется подтверждение.</small></section>
+            <section className="od-pending"><div className="od-overline">ТРЕБУЕТ ДЕЙСТВИЯ <b>01</b></div><h3>Черновик платежа</h3><div className="od-pending-party">ООО «Северный поток»</div><div className="od-pending-amount">4 850,00 <small>BYN</small></div><p>Поставка оборудования</p><button onClick={()=>setPaymentOpen(true)}>Проверить реквизиты</button><small className="od-note">Не отправлен. Требуется подтверждение.</small></section>
             <div className="od-safety"><strong>Контроль платежей</strong><p>Помощник только подготавливает платёж. Отправка возможна после отдельного подтверждения пользователя.</p></div>
           </aside>
         </div>
