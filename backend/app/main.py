@@ -293,6 +293,9 @@ async def chat(payload: ChatRequest, request: Request):
             current_step="tool_execution",
         )
 
+        if tool_call.tool_name.value == "create_payment_draft":
+            authenticated_client_id = get_authenticated_client_id(request)
+            require_resource_owner(payload.client_id, authenticated_client_id)
         result = await request.app.state.tool_executor.execute(
             tool_call,
             intent=agent_response.intent,
