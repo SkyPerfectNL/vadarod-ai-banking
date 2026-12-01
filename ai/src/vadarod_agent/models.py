@@ -73,6 +73,7 @@ class AgentContext(StrictModel):
     active_intent: AgentIntent | None = None
     collected_slots: AgentSlots = Field(default_factory=AgentSlots)
     pending_question: str | None = Field(default=None, max_length=500)
+    pending_field: Literal["counterparty", "amount", "currency", "period", "account", "purpose"] | None = None
     workflow_id: str | None = Field(default=None, max_length=128)
 
 
