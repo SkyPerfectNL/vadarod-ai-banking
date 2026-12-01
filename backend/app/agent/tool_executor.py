@@ -67,6 +67,12 @@ class ToolExecutor:
                 "Этот инструмент пока не разрешён на стороне Backend.",
             )
         try:
+            spec = self._registry.get(tool_call.tool_name)
+            if intent not in spec.allowed_intents:
+                return self._failure(
+                    tool_call, "TOOL_NOT_ALLOWED",
+                    "Этот инструмент не разрешён для текущего сценария.",
+                )
             validated = self._registry.create_call(
                 tool_call.tool_name, intent, tool_call.arguments
             ).model_copy(update={"tool_call_id": tool_call.tool_call_id})
@@ -132,6 +138,11 @@ class ToolExecutor:
                 tool_call, "BANKING_API_NOT_CONFIGURED",
                 "Банковский Mock API не настроен. Запрос не отправлялся.",
                 retryable=True,
+            )
+        except ValueError:
+            return self._failure(
+                tool_call, "INVALID_PAYMENT_DRAFT",
+                "Платёжный черновик не прошёл проверку. Проверьте реквизиты и повторите запрос.",
             )
         except BankingApiError as exc:
             return self._failure(
