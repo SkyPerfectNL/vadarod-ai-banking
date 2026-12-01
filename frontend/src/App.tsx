@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 type View = "desk" | "activity";
 type Transaction = { id: string; date: string; party: string; note: string; amount: number; status: string; ref: string };
@@ -36,8 +36,9 @@ function App() {
     setQuery(text);
   };
   return <div className="od-shell">
+    <ParticleField />
     <header className="od-header">
-      <a className="od-brand" href="#" onClick={e=>e.preventDefault()}><span className="od-brand-mark">V</span><span>VADAROD</span><small>BUSINESS</small></a>
+      <a className="od-brand" href="#" onClick={e=>e.preventDefault()}><span>VADAROD</span><small>BUSINESS</small></a>
       <nav className="od-nav" aria-label="Разделы">
         <button className={view==="desk"?"active":""} onClick={()=>setView("desk")}>Рабочий стол</button>
         <button className={view==="activity"?"active":""} onClick={()=>setView("activity")}>Операции</button>
@@ -51,7 +52,7 @@ function App() {
       </div>
       {view==="desk" ? <>
         <section className="od-command">
-          <div className="od-command-label"><span className="od-command-mark">V</span><div><strong>Банковский помощник</strong><small>Опишите задачу. Перед любым платежом потребуется ваше подтверждение.</small></div></div>
+          <div className="od-command-label"><div><strong>Банковский помощник</strong><small>Опишите задачу. Перед любым платежом потребуется ваше подтверждение.</small></div></div>
           <form onSubmit={e=>{e.preventDefault();runQuery();}} className="od-command-form"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Например: найди последний платёж Северному потоку"/><button type="submit">Выполнить <span>↗</span></button></form>
           <div className="od-shortcuts"><span>БЫСТРЫЕ ЗАПРОСЫ</span><button onClick={()=>runQuery("Найди последний платёж Северному потоку")}>Последний платёж поставщику</button><button onClick={()=>runQuery("Покажи остаток и прогноз")}>Прогноз остатка</button><button onClick={()=>runQuery("Подготовь повторный платёж")}>Повторить платёж</button></div>
           {answer && <div className="od-answer"><span>РЕЗУЛЬТАТ</span><p>{answer}</p></div>}
@@ -77,6 +78,72 @@ function App() {
     {paymentOpen && <div className="od-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setPaymentOpen(false);}}><section className="od-modal" role="dialog" aria-modal="true" aria-labelledby="payment-title"><div className="od-modal-head"><span className="od-overline">ПЛАТЁЖНЫЙ ДОКУМЕНТ · ЧЕРНОВИК</span><button onClick={()=>setPaymentOpen(false)} aria-label="Закрыть">×</button></div>{paymentState==="draft"?<><h2 id="payment-title">Проверка платежа</h2><p className="od-modal-intro">Сверьте данные перед подтверждением. В этой демо-версии подтверждение меняет только статус интерфейса.</p><dl className="od-payment-details"><div><dt>Получатель</dt><dd>ООО «Северный поток»</dd></div><div><dt>Сумма</dt><dd className="od-payment-sum">4 850,00 BYN</dd></div><div><dt>Назначение</dt><dd>Оплата поставки оборудования</dd></div><div><dt>Основание</dt><dd>Повтор предыдущего платежа TRX-02841</dd></div><div><dt>Статус</dt><dd><span className="od-status">Ожидает подтверждения</span></dd></div></dl><div className="od-modal-actions"><button className="od-secondary" onClick={()=>setPaymentOpen(false)}>Вернуться</button><button className="od-primary" onClick={()=>setPaymentState("approved")}>Подтвердить в демо</button></div></>:<div className="od-confirmed"><div className="od-confirmed-mark">✓</div><h2 id="payment-title">Демо-подтверждение выполнено</h2><p>Статус изменён локально. Реальный платёж не отправлялся и банковский API не вызывался.</p><button className="od-primary" onClick={()=>{setPaymentOpen(false);setPaymentState("draft");}}>Закрыть</button></div>}</section></div>}
   </div>;
 }
+
+function ParticleField() {
+  const fieldRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const field = fieldRef.current;
+    if (!field) return;
+
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const points: Array<{ element: HTMLSpanElement; x: number; y: number }> = [];
+    const count = 42;
+
+    for (let i = 0; i < count; i += 1) {
+      const particle = document.createElement("span");
+      particle.className = "od-particle";
+      const x = ((i * 47 + 13) % 97) + 1;
+      const y = ((i * 71 + 19) % 93) + 3;
+      const size = i % 9 === 0 ? 4 : i % 4 === 0 ? 3 : 2;
+      particle.style.left = `${x}%`;
+      particle.style.top = `${y}%`;
+      particle.style.width = `${size}px`;
+      particle.style.height = `${size}px`;
+      particle.style.animationDelay = `-${(i % 13) * 0.7}s`;
+      particle.style.animationDuration = `${18 + (i % 11) * 2}s`;
+      field.appendChild(particle);
+      points.push({ element: particle, x: (x / 100) * window.innerWidth, y: (y / 100) * window.innerHeight });
+    }
+
+    if (!reducedMotion) {
+      const handleMove = (event: PointerEvent) => {
+        for (const point of points) {
+          const dx = point.x - event.clientX;
+          const dy = point.y - event.clientY;
+          const distance = Math.hypot(dx, dy);
+          const radius = 145;
+          if (distance < radius && distance > 0) {
+            const force = (1 - distance / radius) * 58;
+            point.element.style.translate = `${(dx / distance) * force}px ${(dy / distance) * force}px`;
+            point.element.style.opacity = String(0.45 + (1 - distance / radius) * 0.55);
+          } else {
+            point.element.style.translate = "0 0";
+            point.element.style.opacity = "";
+          }
+        }
+      };
+      const reset = () => {
+        for (const point of points) {
+          point.element.style.translate = "0 0";
+          point.element.style.opacity = "";
+        }
+      };
+      window.addEventListener("pointermove", handleMove, { passive: true });
+      window.addEventListener("blur", reset);
+      return () => {
+        window.removeEventListener("pointermove", handleMove);
+        window.removeEventListener("blur", reset);
+        field.replaceChildren();
+      };
+    }
+
+    return () => field.replaceChildren();
+  }, []);
+
+  return <div className="od-particle-field" ref={fieldRef} aria-hidden="true" />;
+}
+
 function TransactionList({rows,onSelect}:{rows:Transaction[];onSelect:()=>void}) {
  return <div className="od-table-wrap"><table className="od-table"><thead><tr><th>ДАТА</th><th>КОНТРАГЕНТ</th><th>НАЗНАЧЕНИЕ</th><th>СУММА</th><th>СТАТУС</th></tr></thead><tbody>{rows.map(t=><tr key={t.id} onClick={onSelect}><td className="od-date-cell">{t.date}</td><td className="od-party">{t.party}<small>{t.ref}</small></td><td className="od-note-cell">{t.note}</td><td className={t.amount>0?"od-amount od-in":"od-amount"}>{t.amount>0?"+":"−"}{fmt(t.amount)} <small>BYN</small></td><td><span className="od-state">{t.status}</span></td></tr>)}</tbody></table>{rows.length===0&&<div className="od-empty">Операций по этому запросу не найдено.</div>}</div>;
 }
