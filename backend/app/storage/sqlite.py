@@ -294,6 +294,25 @@ class SQLiteStore:
             "updated_at": row["updated_at"],
         }
 
+    def update_session_context(
+        self, session_id: str, context: Mapping[str, Any]
+    ) -> None:
+        """Persist the serializable AI context owned by this Backend session."""
+        encoded = json.dumps(
+            dict(context), ensure_ascii=False, separators=(",", ":")
+        )
+        with self._transaction() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE sessions
+                SET context_json = ?, updated_at = ?
+                WHERE session_id = ?
+                """,
+                (encoded, utc_now(), session_id),
+            )
+            if cursor.rowcount == 0:
+                raise StoreNotFound("Session not found.")
+
     def create_workflow(
         self,
         *,
