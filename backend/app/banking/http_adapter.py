@@ -152,6 +152,7 @@ class BankingMockHttpAdapter:
             "GET", f"/api/v1/clients/{int(client_id)}/documents", params=params
         )
         documents = result if isinstance(result, list) else []
+        currency_codes = {"BYN": "933", "USD": "840", "EUR": "978", "RUB": "643"}
 
         def attributes(document: dict[str, Any]) -> dict[str, Any]:
             return {
@@ -171,10 +172,11 @@ class BankingMockHttpAdapter:
                 continue
             if filters.get("account") and str(filters["account"]) not in str(attrs.get("COMMON_COLUMNS_CUSTOMER_ACCOUNT", "")):
                 continue
-            if filters.get("currency") and str(filters["currency"]).casefold() not in str(attrs.get("COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE", "")).casefold():
-                # The API document uses numeric ISO currency codes. Alpha codes are
-                # not guessed here; account-balance lookup is the authoritative mapper.
-                continue
+            currency_filter = filters.get("currency")
+            if currency_filter:
+                expected_code = currency_codes.get(str(currency_filter).upper(), str(currency_filter))
+                if expected_code != str(attrs.get("COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE", "")):
+                    continue
             if filters.get("amount") is not None:
                 try:
                     if Decimal(str(attrs.get("COMMON_COLUMNS_AMOUNT", "NaN"))) != Decimal(str(filters["amount"])):
