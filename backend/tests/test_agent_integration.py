@@ -68,7 +68,7 @@ def test_payment_draft_tool_fails_closed_without_persistence_and_validated_field
         )
     )
     assert result.success is False
-    assert result.error.code == "TOOL_NOT_ALLOWED"
+    assert result.error.code == "INVALID_PAYMENT_DRAFT"
 
 
 def test_executor_binds_tool_to_session_client():
