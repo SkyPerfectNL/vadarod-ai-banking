@@ -328,6 +328,9 @@ async def chat(payload: ChatRequest, request: Request):
             elif tool_name == "get_document_status":
                 response_data = {"type": "document_status", "document": items[0]}
                 assistant_message = "Получил актуальный статус документа."
+            elif tool_name == "create_payment_draft":
+                response_data = {"type": "payment_draft", "payment": items[0]}
+                assistant_message = items[0].get("message", "Черновик подготовлен. Подписание и отправка не выполнялись.")
             else:
                 response_data = {"type": "items", "items": items}
                 assistant_message = f"Операция выполнена. Записей: {len(items)}."
