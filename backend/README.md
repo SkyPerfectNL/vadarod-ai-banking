@@ -33,13 +33,19 @@ document search and account listing. The default banking adapter fails closed
 until the organiser's exact API contract is verified; tests inject synthetic
 fixtures and never represent them as live bank data.
 
+## Authentication boundary
+
+Protected chat, payment and activity routes require a trusted identity to be established by the host authentication middleware. That middleware must validate the caller's credential and set `request.state.authenticated_client_id` before the route runs, or provide an equivalent `app.state.client_identity_resolver(request)` integration. The JSON `client_id` is retained only as a compatibility assertion and must match the authenticated identity; it is never trusted as the identity source. Requests without a trusted identity fail with HTTP 401. The current hackathon repository does not yet define or implement the organiser's authentication mechanism, so the application intentionally fails closed until the team wires one in. Do not copy an arbitrary client ID from an unverified header into this trusted state.
+
+Payment detail, payment rejection, and activity history are scoped to the authenticated client. Foreign resources return 404. Activity queries are filtered by client ownership in SQLite.
+
 ## Persistence and payment safety
 
 The SQLite layer stores sessions, workflows, normalized payment drafts and audit events.
 Money is persisted as decimal strings. The review fingerprint is bound to the displayed
 payment fields and draft version; changing a reviewed draft invalidates the fingerprint.
 A single-use submission claim prevents concurrent/replayed confirmation attempts.
-Audit metadata redacts sensitive fields. The LLM has no confirmation/signing tool.
+Audit metadata redacts sensitive fields. Banking adapter results are projected onto per-tool allowlists; unknown fields, account identifiers, IBANs, credentials and raw payloads are not forwarded to the agent/API. The LLM has no confirmation/signing tool.
 
 The persistence layer is unit-tested but organiser-specific bank HTTP requests are not
 implemented yet.
