@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-type View = "desk" | "activity";
+type View = "desk" | "activity" | "payments" | "analytics";
 type Transaction = { id: string; date: string; party: string; note: string; amount: number; status: string; ref: string };
 const initialTransactions: Transaction[] = [
   { id: "01", date: "01 дек · 11:42", party: "Северный поток", note: "Поставка оборудования · счёт 184", amount: -4850, status: "Исполнено", ref: "TRX-02841" },
@@ -40,14 +40,16 @@ function App() {
     <header className="od-header">
       <a className="od-brand" href="#" onClick={e=>e.preventDefault()}><span>VADAROD</span><small>BUSINESS</small></a>
       <nav className="od-nav" aria-label="Разделы">
-        <button className={view==="desk"?"active":""} onClick={()=>setView("desk")}>Рабочий стол</button>
+        <button className={view==="desk"?"active":""} onClick={()=>setView("desk")}>Обзор</button>
         <button className={view==="activity"?"active":""} onClick={()=>setView("activity")}>Операции</button>
+        <button className={view==="payments"?"active":""} onClick={()=>setView("payments")}>Платежи</button>
+        <button className={view==="analytics"?"active":""} onClick={()=>setView("analytics")}>Аналитика</button>
       </nav>
       <div className="od-header-right"><span className="od-environment">СЧЁТ · BYN</span><span className="od-avatar">АК</span><span className="od-user">Алексей К.</span></div>
     </header>
     <main className="od-main">
       <div className="od-page-head">
-        <div><div className="od-overline">NORTHSTAR STUDIO <span>/</span> БИЗНЕС-СЧЁТ</div><h1>{view==="desk"?"Рабочий стол":"Журнал операций"}</h1><p>{view==="desk"?"Платежи, остатки и задачи на сегодня.":"Движение средств по счетам компании."}</p></div>
+        <div><div className="od-overline">NORTHSTAR STUDIO <span>/</span> БИЗНЕС-СЧЁТ</div><h1>{view==="desk"?"Обзор":view==="activity"?"Журнал операций":view==="payments"?"Платежи":"Аналитика"}</h1><p>{view==="desk"?"Платежи, остатки и задачи на сегодня.":view==="activity"?"Движение средств по счетам компании.":view==="payments"?"Подготовка и контроль платёжных поручений.":"Структура денежных потоков и финансовые показатели."}</p></div>
         <div className="od-date">Понедельник, 1 декабря 2026</div>
       </div>
       {view==="desk" ? <>
@@ -72,10 +74,48 @@ function App() {
         <div className="od-section-head"><div><span className="od-overline">ВСЕ СЧЕТА · BYN</span><h2>Операции компании</h2></div><label className="od-search"><span>⌕</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск по контрагенту или назначению"/></label></div>
         <TransactionList rows={filtered} onSelect={()=>{}}/>
         <div className="od-list-foot">Показано {filtered.length} из {transactions.length} операций <span>История операций</span></div>
-      </section>}
+      </section> : view==="payments" ? <PaymentsView transactions={transactions} onReview={()=>setPaymentOpen(true)} /> : <AnalyticsView />}
     </main>
     <footer className="od-footer"><span>VADAROD BUSINESS</span><span>Платёжные поручения требуют отдельного подтверждения.</span></footer>
     {paymentOpen && <div className="od-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setPaymentOpen(false);}}><section className="od-modal" role="dialog" aria-modal="true" aria-labelledby="payment-title"><div className="od-modal-head"><span className="od-overline">ПЛАТЁЖНЫЙ ДОКУМЕНТ · ЧЕРНОВИК</span><button onClick={()=>setPaymentOpen(false)} aria-label="Закрыть">×</button></div>{paymentState==="draft"?<><h2 id="payment-title">Проверка платежа</h2><p className="od-modal-intro">Сверьте получателя, сумму и назначение. Сейчас поручение не отправляется в банк.</p><dl className="od-payment-details"><div><dt>Получатель</dt><dd>ООО «Северный поток»</dd></div><div><dt>Сумма</dt><dd className="od-payment-sum">4 850,00 BYN</dd></div><div><dt>Назначение</dt><dd>Оплата поставки оборудования</dd></div><div><dt>Основание</dt><dd>Повтор предыдущего платежа TRX-02841</dd></div><div><dt>Статус</dt><dd><span className="od-status">Ожидает подтверждения</span></dd></div></dl><div className="od-modal-actions"><button className="od-secondary" onClick={()=>setPaymentOpen(false)}>Вернуться</button><button className="od-primary" onClick={()=>setPaymentState("approved")}>Подтвердить подготовку</button></div></>:<div className="od-confirmed"><div className="od-confirmed-mark">✓</div><h2 id="payment-title">Поручение подготовлено</h2><p>Подготовка отмечена в интерфейсе. Для отправки в банк потребуется подключённый банковский API и отдельное подтверждение.</p><button className="od-primary" onClick={()=>{setPaymentOpen(false);setPaymentState("draft");}}>Закрыть</button></div>}</section></div>}
+  </div>;
+}
+
+function PaymentsView({transactions,onReview}:{transactions:Transaction[];onReview:()=>void}) {
+  return <div className="od-extra-grid od-payments-view">
+    <section className="od-ledger od-extra-panel">
+      <div className="od-section-head"><div><span className="od-overline">ПЛАТЁЖНЫЕ ПОРУЧЕНИЯ</span><h2>Последние движения</h2></div><span className="od-view-tag">BYN · 6 записей</span></div>
+      <TransactionList rows={transactions} onSelect={()=>{}} />
+    </section>
+    <aside className="od-rail od-payment-rail">
+      <section className="od-pending od-pending-feature">
+        <div className="od-overline">ОЖИДАЕТ ПРОВЕРКИ <b>01</b></div>
+        <h3>Повторный платёж</h3>
+        <div className="od-pending-party">ООО «Северный поток»</div>
+        <div className="od-pending-amount">4 850,00 <small>BYN</small></div>
+        <p>Поставка оборудования · TRX-02841</p>
+        <button onClick={onReview}>Открыть поручение</button>
+        <small className="od-note">Черновик. Отправка в банк не выполняется.</small>
+      </section>
+      <div className="od-safety"><strong>Перед отправкой</strong><p>Проверьте получателя, реквизиты, сумму и назначение. Финальное действие всегда остаётся за человеком.</p></div>
+    </aside>
+  </div>;
+}
+
+function AnalyticsView() {
+  const bars = [{label:"ИЮЛ",income:58,outcome:32},{label:"АВГ",income:72,outcome:39},{label:"СЕН",income:64,outcome:43},{label:"ОКТ",income:83,outcome:49},{label:"НОЯ",income:76,outcome:45},{label:"ДЕК",income:92,outcome:37}];
+  return <div className="od-analytics-view">
+    <div className="od-metric-grid">
+      <section className="od-metric-card"><span className="od-overline">ПОСТУПЛЕНИЯ · ДЕКАБРЬ</span><strong>42 800,00 <small>BYN</small></strong><span className="od-metric-change">↑ 8,4% к прошлому месяцу</span></section>
+      <section className="od-metric-card"><span className="od-overline">РАСХОДЫ · ДЕКАБРЬ</span><strong>18 240,50 <small>BYN</small></strong><span className="od-metric-muted">Плановые и операционные</span></section>
+      <section className="od-metric-card"><span className="od-overline">ЧИСТЫЙ ПОТОК</span><strong>+24 559,50 <small>BYN</small></strong><span className="od-metric-change">Положительный баланс периода</span></section>
+    </div>
+    <section className="od-ledger od-chart-panel">
+      <div className="od-section-head"><div><span className="od-overline">ДИНАМИКА ЗА ПОЛГОДА</span><h2>Поступления и расходы</h2></div><span className="od-view-tag">ИЮНЬ — ДЕКАБРЬ 2026</span></div>
+      <div className="od-chart-legend"><span><i className="od-legend-income"/>Поступления</span><span><i className="od-legend-outcome"/>Расходы</span></div>
+      <div className="od-bars">{bars.map((bar,i)=><div className="od-bar-group" key={bar.label}><div className="od-bar-pair"><span className="od-bar od-bar-income" style={{height:bar.income+"%" ,animationDelay:(i*.07)+"s"}}/><span className="od-bar od-bar-outcome" style={{height:bar.outcome+"%",animationDelay:(i*.07+.08)+"s"}}/></div><small>{bar.label}</small></div>)}</div>
+      <p className="od-chart-footnote">Демонстрационные данные для макета. Источник фактических показателей подключается через банковский API.</p>
+    </section>
   </div>;
 }
 
