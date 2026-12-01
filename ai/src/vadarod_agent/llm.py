@@ -27,21 +27,38 @@ class LLMProvider(Protocol):
 @dataclass(frozen=True)
 class OpenAIResponsesConfig:
     api_key: str
-    model: str = "gpt-6.2-sol"
+    model: str = "openai/gpt-oss-20b"
     base_url: str = "https://api.openai.com/v1"
     timeout_seconds: float = 12.0
     max_output_tokens: int = 400
 
     @classmethod
     def from_env(cls) -> "OpenAIResponsesConfig | None":
-        api_key = os.getenv("OPENAI_API_KEY", "").strip()
+        groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
+        api_key = groq_api_key or os.getenv("OPENAI_API_KEY", "").strip()
         if not api_key:
             return None
 
+        default_base_url = (
+            "https://api.groq.com/openai/v1"
+            if groq_api_key
+            else "https://api.openai.com/v1"
+        )
+        model = (
+            os.getenv("GROQ_MODEL")
+            or os.getenv("OPENAI_MODEL")
+            or "openai/gpt-oss-20b"
+        ).strip()
+        base_url = (
+            os.getenv("GROQ_BASE_URL")
+            or os.getenv("OPENAI_BASE_URL")
+            or default_base_url
+        ).rstrip("/")
+
         return cls(
             api_key=api_key,
-            model=os.getenv("OPENAI_MODEL", "gpt-6.2-sol").strip(),
-            base_url=os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/"),
+            model=model,
+            base_url=base_url,
             timeout_seconds=float(os.getenv("OPENAI_TIMEOUT_SECONDS", "12")),
         )
 
@@ -141,7 +158,6 @@ class OpenAIResponsesProvider:
             "model": self._config.model,
             "instructions": _SYSTEM_INSTRUCTIONS,
             "input": message,
-            "store": False,
             "max_output_tokens": self._config.max_output_tokens,
             "text": {
                 "format": {
