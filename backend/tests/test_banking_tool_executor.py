@@ -100,6 +100,7 @@ def test_create_payment_draft_resolves_bank_directory_and_persists_without_signi
             names = {item["enumName"] for item in attributes}
             assert "COMMON_COLUMNS_AMOUNT" in names
             assert "COMMON_COLUMNS_CONTRAGENT_ACCOUNT" in names
+            assert "COMMON_COLUMNS_CUSTOMER_UNP" not in names
             return {"id": int(document_id), "status": {"id": 17010, "name": "Черновик"}}
 
     monkeypatch.setenv("BANKING_CUSTOMER_CREATOR_ID", "30700047")
