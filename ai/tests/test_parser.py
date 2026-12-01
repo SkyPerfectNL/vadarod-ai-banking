@@ -1,0 +1,114 @@
+from decimal import Decimal
+
+import pytest
+from pydantic import ValidationError
+
+from vadarod_agent import (
+    AgentAction,
+    AgentInput,
+    AgentIntent,
+    AgentParser,
+    AgentSlots,
+    ToolName,
+    ToolResult,
+    ToolError,
+)
+
+
+@pytest.fixture
+def parser() -> AgentParser:
+    return AgentParser()
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Найди перевод за прошлый месяц", AgentIntent.SEARCH_TRANSACTION),
+        ("Покажи историю операций", AgentIntent.SEARCH_TRANSACTION),
+        ("Повтори последний платёж", AgentIntent.PREPARE_REPEAT_PAYMENT),
+        ("Оплати этот перевод ещё раз", AgentIntent.PREPARE_REPEAT_PAYMENT),
+        ("Хватит ли денег до конца месяца?", AgentIntent.FINANCIAL_FORECAST),
+        ("Покажи прогноз баланса через месяц", AgentIntent.FINANCIAL_FORECAST),
+        ("Объясни последнее действие", AgentIntent.EXPLAIN_LAST_ACTION),
+        ("Что ты сделал?", AgentIntent.EXPLAIN_LAST_ACTION),
+        ("Привет, как дела?", AgentIntent.UNKNOWN),
+    ],
+)
+def test_intent_recognition(parser: AgentParser, message: str, expected: AgentIntent) -> None:
+    assert parser.parse_text(message).intent is expected
+
+
+def test_extracts_amount_currency_period_and_counterparty(parser: AgentParser) -> None:
+    parsed = parser.parse_text(
+        "Найди операцию контрагенту Иванову за прошлый месяц на 1 250,50 BYN"
+    )
+
+    assert parsed.slots.counterparty == "Иванову"
+    assert parsed.slots.amount == Decimal("1250.50")
+    assert parsed.slots.currency == "BYN"
+    assert parsed.slots.period == "прошлый месяц"
+
+
+def test_does_not_guess_currency_for_ambiguous_rubles(parser: AgentParser) -> None:
+    parsed = parser.parse_text("Найди перевод на 500 рублей")
+
+    assert parsed.slots.amount == Decimal("500")
+    assert parsed.slots.currency is None
+
+
+def test_extracts_explicit_payment_purpose(parser: AgentParser) -> None:
+    parsed = parser.parse_text("Подготовь платёж, назначение: оплата услуг связи")
+
+    assert parsed.slots.purpose == "оплата услуг связи"
+
+
+def test_agent_input_rejects_blank_message() -> None:
+    with pytest.raises(ValidationError):
+        AgentInput(session_id="session-1", client_id="client-1", message="   ")
+
+
+def test_slots_reject_unknown_fields() -> None:
+    with pytest.raises(ValidationError):
+        AgentSlots.model_validate({"accout": "primary"})
+
+
+def test_tool_allow_list_has_no_payment_confirmation() -> None:
+    tool_values = {tool.value for tool in ToolName}
+
+    assert "confirm_payment" not in tool_values
+    assert "sign_document" not in tool_values
+    assert "submit_payment" not in tool_values
+
+
+def test_tool_result_requires_error_on_failure() -> None:
+    with pytest.raises(ValidationError):
+        ToolResult(
+            tool_call_id="call-1",
+            tool_name=ToolName.SEARCH_DOCUMENTS,
+            success=False,
+        )
+
+
+def test_tool_result_rejects_error_on_success() -> None:
+    with pytest.raises(ValidationError):
+        ToolResult(
+            tool_call_id="call-1",
+            tool_name=ToolName.SEARCH_DOCUMENTS,
+            success=True,
+            error=ToolError(code="BAD", message="Invalid state"),
+        )
+
+
+def test_action_requires_matching_payload() -> None:
+    with pytest.raises(ValidationError):
+        AgentAction(action_type="call_tool")
+
+
+def test_input_rejects_unknown_fields() -> None:
+    with pytest.raises(ValidationError):
+        AgentInput(
+            session_id="session-1",
+            client_id="client-1",
+            message="hello",
+            clietn_id="typo",
+        )
