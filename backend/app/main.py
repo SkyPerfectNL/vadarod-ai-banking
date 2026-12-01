@@ -11,6 +11,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.errors import BackendError, ErrorEnvelope
 from app.core.request_id import RequestIdMiddleware, get_request_id
+from vadarod_agent import AgentContext, AgentInput, AgentOrchestrator
+from vadarod_agent.models import AgentStatus
+
+from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter
 from app.storage.sqlite import (
     PaymentExpired,
     SQLiteStore,
@@ -26,6 +30,9 @@ app = FastAPI(title="VADAROD AI Banking Agent API", version="0.1.0")
 app.state.store = SQLiteStore.from_database_url(
     os.getenv("DATABASE_URL", "sqlite:///./vadarod.db")
 )
+app.state.orchestrator = AgentOrchestrator.from_env()
+# Real organiser endpoints stay disabled until their official contract is verified.
+app.state.tool_executor = ToolExecutor(UnavailableBankingAdapter())
 app.add_middleware(RequestIdMiddleware)
 app.add_middleware(
     CORSMiddleware,
@@ -217,13 +224,11 @@ def create_chat_session(payload: SessionCreateRequest, request: Request):
 
 
 @app.post("/api/v1/chat/messages")
-def chat(payload: ChatRequest, request: Request):
+async def chat(payload: ChatRequest, request: Request):
     store: SQLiteStore = request.app.state.store
     try:
         session = store.get_session(payload.session_id)
     except StoreNotFound:
-        # Keep compatibility with clients that send a session ID without
-        # calling the optional session-creation endpoint first.
         try:
             session = store.create_session(payload.session_id, payload.client_id)
         except StoreConflict:
@@ -236,9 +241,9 @@ def chat(payload: ChatRequest, request: Request):
             message="Сессия не принадлежит указанному клиенту.",
         )
 
-    # Store a bounded audit fact, not the raw bank-related chat message.
+    request_id = get_request_id(request)
     store.append_audit_event(
-        request_id=get_request_id(request),
+        request_id=request_id,
         session_id=payload.session_id,
         event_type="USER_MESSAGE_RECEIVED",
         actor="user",
@@ -246,21 +251,134 @@ def chat(payload: ChatRequest, request: Request):
         metadata={"message_length": len(payload.message)},
     )
 
-    # Honest scaffold response: no AI or bank operation is executed here.
-    return {
-        "session_id": payload.session_id,
-        "message_id": f"msg_{uuid4().hex}",
-        "status": "failed",
-        "assistant_message": (
-            "Backend запущен, но AI-модуль и банковский Mock API ещё не подключены. "
-            "Запрос не отправлялся в банк и финансовые данные не изменялись."
-        ),
-        "data": None,
-        "required_fields": [],
-        "workflow_id": None,
-        "request_id": get_request_id(request),
-    }
+    stored_context = session.get("context") or {}
+    context = AgentContext.model_validate(stored_context) if stored_context else None
+    agent_input = AgentInput(
+        session_id=payload.session_id,
+        client_id=payload.client_id,
+        message=payload.message,
+        request_id=request_id,
+        context=context,
+    )
+    agent_response, next_context = await request.app.state.orchestrator.plan_async(
+        agent_input
+    )
 
+    tool_action = next(
+        (
+            action for action in agent_response.actions
+            if action.action_type == "call_tool" and action.tool_call is not None
+        ),
+        None,
+    )
+
+    if tool_action is not None and tool_action.tool_call is not None:
+        tool_call = tool_action.tool_call
+        workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
+        next_context = next_context.model_copy(update={"workflow_id": workflow_id})
+        agent_response = agent_response.model_copy(update={"workflow_id": workflow_id})
+        store.create_workflow(
+            workflow_id=workflow_id,
+            session_id=payload.session_id,
+            intent=agent_response.intent.value if agent_response.intent else "unknown",
+            status="processing",
+        )
+        store.update_workflow(
+            workflow_id,
+            collected_slots=next_context.collected_slots.model_dump(mode="json"),
+            current_step="tool_execution",
+        )
+
+        result = await request.app.state.tool_executor.execute(
+            tool_call,
+            intent=agent_response.intent,
+            client_id=payload.client_id,
+        )
+        if result.success:
+            items = (result.data or {}).get("items", [])
+            if tool_call.tool_name.value == "search_documents":
+                if len(items) == 1:
+                    response_data = {"type": "transaction", "transaction": items[0]}
+                    assistant_message = "Нашёл одну операцию по указанным параметрам."
+                else:
+                    response_data = {"type": "transactions", "transactions": items}
+                    assistant_message = (
+                        f"Нашёл операций: {len(items)}."
+                        if items else "По указанным условиям операций не найдено."
+                    )
+            else:
+                response_data = {"type": "accounts", "accounts": items}
+                assistant_message = (
+                    f"Доступных счетов: {len(items)}. "
+                    "Для прогноза потребуется отдельный расчётный модуль."
+                )
+            agent_response = agent_response.model_copy(
+                update={
+                    "status": AgentStatus.COMPLETED,
+                    "assistant_message": assistant_message,
+                    "data": response_data,
+                    "source_ids": result.source_ids,
+                }
+            )
+            workflow_status, outcome = "completed", "success"
+        else:
+            agent_response = agent_response.model_copy(
+                update={
+                    "status": AgentStatus.FAILED,
+                    "assistant_message": result.error.message,
+                    "data": None,
+                }
+            )
+            workflow_status, outcome = "failed", "failed"
+
+        store.update_workflow(
+            workflow_id,
+            executed_tool_refs=[result.tool_call_id],
+            result_refs=result.source_ids,
+            current_step="tool_execution_finished",
+            status=workflow_status,
+        )
+        store.append_audit_event(
+            request_id=request_id,
+            session_id=payload.session_id,
+            workflow_id=workflow_id,
+            event_type="TOOL_EXECUTED",
+            actor="backend",
+            outcome=outcome,
+            resource_id=result.tool_call_id,
+            metadata={
+                "tool_name": result.tool_name.value,
+                "source_count": len(result.source_ids),
+                "error_code": result.error.code if result.error else None,
+            },
+        )
+
+    store.update_session_context(
+        payload.session_id, next_context.model_dump(mode="json")
+    )
+    store.append_audit_event(
+        request_id=request_id,
+        session_id=payload.session_id,
+        workflow_id=agent_response.workflow_id,
+        event_type="AGENT_RESPONSE_CREATED",
+        actor="agent",
+        outcome=agent_response.status.value,
+        metadata={
+            "intent": agent_response.intent.value if agent_response.intent else None,
+            "status": agent_response.status.value,
+        },
+    )
+
+    return {
+        "session_id": agent_response.session_id,
+        "message_id": agent_response.message_id,
+        "status": agent_response.status.value,
+        "assistant_message": agent_response.assistant_message,
+        "data": agent_response.data,
+        "required_fields": agent_response.required_fields,
+        "workflow_id": agent_response.workflow_id,
+        "request_id": request_id,
+    }
 
 @app.get("/api/v1/payments/{payment_id}")
 def get_payment(payment_id: str, request: Request):
