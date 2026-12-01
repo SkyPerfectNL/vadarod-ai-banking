@@ -1,7 +1,15 @@
-from vadarod_agent import AgentContext, AgentInput, AgentIntent, AgentOrchestrator, ParsedMessage, AgentSlots
+import asyncio
+
+from vadarod_agent import (
+    AgentContext,
+    AgentInput,
+    AgentIntent,
+    AgentOrchestrator,
+    AgentSlots,
+    ParsedMessage,
+)
 from vadarod_agent.llm import LLMProviderError
 from vadarod_agent.models import AgentStatus, ToolName
-import asyncio
 
 
 def _input(message: str, context: AgentContext | None = None) -> AgentInput:
