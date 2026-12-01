@@ -660,6 +660,7 @@ class SQLiteStore:
         *,
         request_id: str | None = None,
         actor: str = "user",
+        reason: str = "user_rejected",
     ) -> PaymentDraft:
         now = utc_now()
         with self._transaction() as connection:
@@ -694,7 +695,10 @@ class SQLiteStore:
                 actor=actor,
                 resource_id=payment_id,
                 outcome=outcome,
-                metadata={"version": row["version"]},
+                metadata={
+                    "version": row["version"],
+                    "reason": reason if reason in {"user_rejected", "user_cancelled"} else "other",
+                },
                 timestamp=now,
             )
         return self.get_payment_draft(payment_id)
