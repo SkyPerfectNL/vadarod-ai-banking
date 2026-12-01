@@ -14,7 +14,7 @@ from app.core.request_id import RequestIdMiddleware, get_request_id
 from vadarod_agent import AgentContext, AgentInput, AgentOrchestrator
 from vadarod_agent.models import AgentStatus
 
-from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter
+from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter\nfrom app.banking.http_adapter import BankingMockHttpAdapter
 from app.storage.sqlite import (
     PaymentExpired,
     SQLiteStore,
@@ -197,7 +197,7 @@ def health(request: Request):
         "status": "ok",
         "service": "vadarod-ai-banking",
         "persistence": "sqlite",
-        "banking_api": "not_configured",
+        "banking_api": "configured" if isinstance(app.state.banking_adapter, BankingMockHttpAdapter) else "not_configured",
         "payment_confirmation": "disabled",
         "request_id": get_request_id(request),
     }
@@ -296,22 +296,31 @@ async def chat(payload: ChatRequest, request: Request):
         )
         if result.success:
             items = (result.data or {}).get("items", [])
-            if tool_call.tool_name.value == "search_documents":
-                if len(items) == 1:
-                    response_data = {"type": "transaction", "transaction": items[0]}
-                    assistant_message = "Нашёл одну операцию по указанным параметрам."
-                else:
-                    response_data = {"type": "transactions", "transactions": items}
-                    assistant_message = (
-                        f"Нашёл операций: {len(items)}."
-                        if items else "По указанным условиям операций не найдено."
-                    )
-            else:
+            tool_name = tool_call.tool_name.value
+            if tool_name == "search_documents":
+                response_data = {"type": "documents", "documents": items}
+                assistant_message = f"Найдено документов: {len(items)}."
+            elif tool_name == "search_counterparties":
+                response_data = {"type": "counterparties", "counterparties": items}
+                assistant_message = f"Найдено контрагентов: {len(items)}."
+            elif tool_name == "list_accounts":
                 response_data = {"type": "accounts", "accounts": items}
-                assistant_message = (
-                    f"Доступных счетов: {len(items)}. "
-                    "Для прогноза потребуется отдельный расчётный модуль."
-                )
+                assistant_message = f"Доступных счетов: {len(items)}."
+            elif tool_name == "get_account_balance":
+                response_data = {"type": "account_balance", "balance": items[0]}
+                assistant_message = "Получил актуальный остаток по счёту."
+            elif tool_name == "get_client_profile":
+                response_data = {"type": "client_profile", "client": items[0]}
+                assistant_message = "Получил профиль клиента и его счета."
+            elif tool_name == "get_document":
+                response_data = {"type": "document", "document": items[0]}
+                assistant_message = "Получил карточку документа."
+            elif tool_name == "get_document_status":
+                response_data = {"type": "document_status", "document": items[0]}
+                assistant_message = "Получил актуальный статус документа."
+            else:
+                response_data = {"type": "items", "items": items}
+                assistant_message = f"Операция выполнена. Записей: {len(items)}."
             agent_response = agent_response.model_copy(
                 update={
                     "status": AgentStatus.COMPLETED,
