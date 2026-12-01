@@ -175,6 +175,8 @@ class OpenAIResponsesProvider:
         except (httpx.HTTPError, ValueError) as exc:
             raise LLMProviderError("LLM API request failed") from exc
 
+        if not isinstance(payload, dict):
+            raise LLMProviderError("LLM response payload must be a JSON object")
         if payload.get("status") not in (None, "completed"):
             raise LLMProviderError("LLM response did not complete successfully")
 
@@ -186,6 +188,27 @@ class OpenAIResponsesProvider:
             data = json.loads(raw_text)
             intent = AgentIntent(data["intent"])
             slots_data = data["slots"]
+            if not isinstance(slots_data, dict):
+                raise TypeError("slots must be an object")
+
+            currency = slots_data.get("currency")
+            if isinstance(currency, str):
+                currency_aliases = {
+                    "€": "EUR",
+                    "евро": "EUR",
+                    "$": "USD",
+                    "доллар": "USD",
+                    "доллары": "USD",
+                    "белорусский рубль": "BYN",
+                    "белорусские рубли": "BYN",
+                }
+                slots_data["currency"] = currency_aliases.get(
+                    currency.casefold(), currency.upper()
+                )
+
+            if isinstance(slots_data.get("amount"), str):
+                slots_data["amount"] = slots_data["amount"].replace(",", ".")
+
             slots = AgentSlots.model_validate(slots_data)
             return ParsedMessage(intent=intent, slots=slots)
         except (KeyError, TypeError, ValueError) as exc:
