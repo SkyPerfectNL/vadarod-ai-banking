@@ -170,3 +170,14 @@ def test_async_orchestrator_falls_back_when_llm_provider_fails() -> None:
 
     assert response.intent is AgentIntent.SEARCH_TRANSACTION
     assert response.status is AgentStatus.PROCESSING
+
+
+
+def test_orchestrator_sends_decimal_amount_as_string_to_registry() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Найди перевод на 500 BYN")
+    )
+
+    tool_call = response.actions[0].tool_call
+    assert tool_call is not None
+    assert tool_call.arguments["filters"]["amount"] == "500"
