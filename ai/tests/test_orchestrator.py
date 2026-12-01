@@ -207,14 +207,41 @@ def test_excluded_counterparty_is_passed_to_search_tool() -> None:
     assert call.arguments["filters"]["period"] == "за октябрь"
 
 
-def test_new_payment_request_is_recognized_but_not_created() -> None:
-    response, _ = AgentOrchestrator().plan(
-        _input("Подготовь платёж поставщику на 500")
-    )
-
+def test_new_payment_collects_required_fields_before_creating_draft() -> None:
+    orchestrator = AgentOrchestrator()
+    response, context = orchestrator.plan(_input("Подготовь платёж поставщику"))
     assert response.intent is AgentIntent.PREPARE_NEW_PAYMENT
-    assert response.status is AgentStatus.FAILED
-    assert all(action.action_type != "call_tool" for action in response.actions)
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "counterparty"
+
+    response, context = orchestrator.plan(_input("ООО АСТРА", context))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "amount"
+
+    response, context = orchestrator.plan(_input("5000", context))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "currency"
+
+    response, context = orchestrator.plan(_input("BYN", context))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "account"
+
+    response, context = orchestrator.plan(_input("BY69BPSB30121159460179330000", context))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "purpose"
+
+    response, context = orchestrator.plan(_input("Оплата по договору №15", context))
+    assert response.status is AgentStatus.PROCESSING
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.CREATE_PAYMENT_DRAFT
+    assert call.arguments["validated_payment"] == {
+        "account_id": "BY69BPSB30121159460179330000",
+        "counterparty": "ООО АСТРА",
+        "amount": "5000",
+        "currency": "BYN",
+        "purpose": "Оплата по договору №15",
+    }
 
 
 def test_submission_request_never_creates_a_tool_call() -> None:
