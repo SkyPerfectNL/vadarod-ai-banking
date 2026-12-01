@@ -15,10 +15,10 @@ from .models import (
     AgentIntent,
     AgentResponse,
     AgentStatus,
-    ToolCall,
     ToolName,
 )
 from .parser import AgentParser
+from .tool_registry import ToolRegistry
 
 
 class AgentOrchestrator:
@@ -29,10 +29,12 @@ class AgentOrchestrator:
         parser: AgentParser | None = None,
         context_manager: AgentContextManager | None = None,
         llm_provider: LLMProvider | None = None,
+        tool_registry: ToolRegistry | None = None,
     ) -> None:
         self._parser = parser or AgentParser()
         self._context_manager = context_manager or AgentContextManager()
         self._llm_provider = llm_provider
+        self._tool_registry = tool_registry or ToolRegistry()
 
     @classmethod
     def from_env(cls) -> "AgentOrchestrator":
@@ -91,6 +93,9 @@ class AgentOrchestrator:
                     "В какой валюте указана сумма?",
                     "currency",
                 )
+            filters = slots.model_dump(exclude_none=True)
+            if "amount" in filters:
+                filters["amount"] = str(filters["amount"])
             return self._tool_response(
                 payload,
                 context,
@@ -98,7 +103,7 @@ class AgentOrchestrator:
                 ToolName.SEARCH_DOCUMENTS,
                 {
                     "client_id": payload.client_id,
-                    "filters": slots.model_dump(exclude_none=True),
+                    "filters": filters,
                 },
                 "Ищу операции по указанным параметрам.",
             )
@@ -192,8 +197,8 @@ class AgentOrchestrator:
         )
         return response, context
 
-    @staticmethod
     def _tool_response(
+        self,
         payload: AgentInput,
         context: AgentContext,
         intent: AgentIntent,
@@ -201,7 +206,7 @@ class AgentOrchestrator:
         arguments: dict,
         message: str,
     ) -> tuple[AgentResponse, AgentContext]:
-        tool_call = ToolCall(tool_name=tool_name, arguments=arguments)
+        tool_call = self._tool_registry.create_call(tool_name, intent, arguments)
         response = AgentResponse(
             session_id=payload.session_id,
             request_id=payload.request_id,
