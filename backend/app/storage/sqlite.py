@@ -26,12 +26,13 @@ _PAYMENT_STATES = {
 }
 _CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
 _SENSITIVE_KEY_PARTS = (
-    "account_number",
+    "account",
     "iban",
     "tax_id",
     "authorization",
-    "access_token",
-    "refresh_token",
+    "token",
+    "api_key",
+    "password",
     "secret",
     "signature",
     "otp",
@@ -629,6 +630,17 @@ class SQLiteStore:
                 raise StoreNotFound("Payment draft not found.")
             if row["status"] not in {"draft", "pending_confirmation"}:
                 raise StoreConflict("This payment draft can no longer be changed.")
+            if row["submission_started_at"] is not None:
+                raise StoreConflict("A payment submission attempt has already started.")
+            for field in {
+                "payer_account_id",
+                "payer_account_masked",
+                "counterparty_id",
+                "counterparty_name",
+                "counterparty_account_masked",
+            }:
+                if field in normalized and not normalized[field].strip():
+                    raise ValueError(f"{field} must not be empty.")
             assignments = [f"{name} = ?" for name in normalized]
             values = list(normalized.values())
             assignments.extend(
@@ -671,6 +683,8 @@ class SQLiteStore:
                 raise StoreNotFound("Payment draft not found.")
             if row["status"] not in {"draft", "pending_confirmation"}:
                 raise StoreConflict("Payment draft is not rejectable in its current state.")
+            if row["submission_started_at"] is not None:
+                raise StoreConflict("A payment submission attempt has already started.")
             if _parse_utc(row["expires_at"]) <= _parse_utc(now):
                 connection.execute(
                     "UPDATE payment_drafts SET status = 'expired' WHERE payment_id = ?",
