@@ -7,10 +7,9 @@ from __future__ import annotations
 
 from .context import AgentContextManager
 from .llm import (
-    GeminiChatCompletionsProvider,
+    GroqResponsesProvider,
     LLMProvider,
     LLMProviderError,
-    OpenAIResponsesProvider,
 )
 from .models import (
     AgentAction,
@@ -43,11 +42,8 @@ class AgentOrchestrator:
 
     @classmethod
     def from_env(cls) -> "AgentOrchestrator":
-        """Prefer Gemini when configured; retain Groq/OpenAI as fallbacks."""
-        gemini_provider = GeminiChatCompletionsProvider.from_env()
-        if gemini_provider is not None:
-            return cls(llm_provider=gemini_provider)
-        return cls(llm_provider=OpenAIResponsesProvider.from_env())
+        """Configure the Groq provider when GROQ_API_KEY is available."""
+        return cls(llm_provider=GroqResponsesProvider.from_env())
 
     def plan(self, payload: AgentInput) -> tuple[AgentResponse, AgentContext]:
         """Synchronous deterministic path, kept for tests and offline fallback."""
