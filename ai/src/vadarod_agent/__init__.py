@@ -18,6 +18,7 @@ from .context import AgentContextManager
 from .llm import LLMProvider, LLMProviderError, OpenAIResponsesConfig, OpenAIResponsesProvider
 from .orchestrator import AgentOrchestrator
 from .parser import AgentParser
+from .tool_registry import ToolRegistry, ToolRegistryError, ToolSpec
 
 __all__ = [
     "AgentAction",
@@ -36,6 +37,9 @@ __all__ = [
     "AgentStatus",
     "ParsedMessage",
     "ToolCall",
+    "ToolRegistry",
+    "ToolRegistryError",
+    "ToolSpec",
     "ToolError",
     "ToolName",
     "ToolResult",
