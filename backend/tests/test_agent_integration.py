@@ -52,7 +52,7 @@ class SyncASGITestClient:
 client = SyncASGITestClient(app)
 
 
-def test_executor_rejects_tool_outside_backend_allowlist():
+def test_payment_draft_tool_fails_closed_without_persistence_and_validated_fields():
     call = ToolCall(
         tool_name=ToolName.CREATE_PAYMENT_DRAFT,
         arguments={
@@ -68,7 +68,7 @@ def test_executor_rejects_tool_outside_backend_allowlist():
         )
     )
     assert result.success is False
-    assert result.error.code == "TOOL_NOT_ALLOWED"
+    assert result.error.code == "TOOL_EXECUTION_FAILED"
 
 
 def test_executor_binds_tool_to_session_client():
