@@ -20,6 +20,12 @@ class SyncASGITestClient:
         if payload.get('client_id') and 'X-Test-Client' not in headers:
             headers['X-Test-Client'] = payload['client_id']
         kwargs['headers'] = headers
+        payload = kwargs.get('json') or {}
+        if url == '/api/v1/chat/messages' and payload.get('session_id') and payload.get('client_id'):
+            try:
+                app.state.store.get_session(payload['session_id'])
+            except Exception:
+                app.state.store.create_session(payload['session_id'], payload['client_id'])
         async def send():
             transport = httpx.ASGITransport(app=self.application)
             async with httpx.AsyncClient(
