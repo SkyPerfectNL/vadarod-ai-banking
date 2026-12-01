@@ -188,3 +188,30 @@ def test_groq_environment_configuration(monkeypatch) -> None:
     assert config.model == "openai/gpt-oss-20b"
     assert config.base_url == "https://api.groq.com/openai/v1"
 
+def test_russian_search_transaction_extracts_payer_period_and_amount() -> None:
+    parsed = AgentParser().parse_text(
+        "Найди платёж от ООО Ромашка за прошлую неделю на 125 BYN"
+    )
+
+    assert parsed.intent is AgentIntent.SEARCH_TRANSACTION
+    assert parsed.slots.counterparty == "ООО Ромашка"
+    assert parsed.slots.period == "за прошлую неделю"
+    assert parsed.slots.amount == Decimal("125")
+    assert parsed.slots.currency == "BYN"
+
+
+def test_model_unknown_intent_falls_back_to_rule_based_search_intent() -> None:
+    model_result = ParsedMessage(
+        intent=AgentIntent.UNKNOWN,
+        slots=AgentSlots(amount=Decimal("125"), currency="BYN"),
+    )
+
+    merged = AgentParser().merge_model_output(
+        model_result,
+        "Найди платёж от ООО Ромашка за прошлую неделю на 125 BYN",
+    )
+
+    assert merged.intent is AgentIntent.SEARCH_TRANSACTION
+    assert merged.slots.counterparty == "ООО Ромашка"
+    assert merged.slots.period == "за прошлую неделю"
+
