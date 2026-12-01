@@ -8,7 +8,7 @@ from .models import AgentSlots
 
 
 _AMOUNT_PATTERN = re.compile(
-    r"(?<![\w/])"
+    r"(?<![\w/-])"
     r"(?P<amount>\d{1,3}(?:[ \u00a0]\d{3})+(?:[,.]\d{1,2})?|\d+(?:[,.]\d{1,2})?)"
     r"\s*"
     r"(?P<currency>BYN|EUR|USD|€|\$|белорусск\w*\s+руб\w*|евро|доллар\w*|руб\w*\.?)"
