@@ -91,6 +91,8 @@ class AgentContext(StrictModel):
     forecast_account_reference: str | None = Field(default=None, max_length=64)
     forecast_balance: str | None = Field(default=None, max_length=32)
     forecast_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    pending_tool_call_id: str | None = Field(default=None, max_length=128)
+    pending_tool_name: ToolName | None = None
 
 
 class AgentInput(StrictModel):
