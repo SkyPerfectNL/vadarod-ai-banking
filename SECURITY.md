@@ -5,7 +5,7 @@ The official brief states that violations of regulatory restrictions can lead to
 ## Data restrictions
 - Use only synthetic profiles, documents, counterparties and balances supplied for the event.
 - Never use real names, tax IDs, account numbers, transactions or customer records.
-- Do not send bank-provided data, including synthetic bank data, to public LLM services without explicit organiser permission. Prefer local model or approved protected environment.
+- Per the team's organiser clarification, team-generated synthetic hackathon data may be sent to the LLM provider selected by the team. This does not permit real customer data, live account details, credentials, API tokens, signatures or OTPs to be sent to a model.
 - Keep fixtures local unless organisers explicitly permit committing them. Do not push archive contents or customer fixtures to a public repository.
 - Private repository status does not justify committing credentials or unnecessary banking data.
 

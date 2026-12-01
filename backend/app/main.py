@@ -1,41 +1,488 @@
-from fastapi import FastAPI, HTTPException
+import logging
+import os
+from uuid import uuid4
+
+from fastapi import FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.core.errors import BackendError, ErrorEnvelope
+from app.core.request_id import RequestIdMiddleware, get_request_id
+from vadarod_agent import AgentContext, AgentInput, AgentOrchestrator
+from vadarod_agent.models import AgentStatus
+
+from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter
+from app.storage.sqlite import (
+    PaymentExpired,
+    SQLiteStore,
+    StoreConflict,
+    StoreError,
+    StoreNotFound,
+)
+
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="VADAROD AI Banking Agent API", version="0.1.0")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
-                   allow_methods=["GET", "POST"], allow_headers=["Content-Type", "X-Request-ID"])
+app.state.store = SQLiteStore.from_database_url(
+    os.getenv("DATABASE_URL", "sqlite:///./vadarod.db")
+)
+app.state.orchestrator = AgentOrchestrator.from_env()
+# Real organiser endpoints stay disabled until their official contract is verified.
+app.state.tool_executor = ToolExecutor(UnavailableBankingAdapter())
+app.add_middleware(RequestIdMiddleware)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "X-Request-ID"],
+    expose_headers=["X-Request-ID"],
+)
+
+
+def _error_response(
+    *,
+    status_code: int,
+    code: str,
+    message: str,
+    request_id: str,
+    retryable: bool = False,
+    details=None,
+) -> JSONResponse:
+    payload = ErrorEnvelope(
+        error={
+            "code": code,
+            "message": message,
+            "retryable": retryable,
+            "request_id": request_id,
+            "details": details,
+        }
+    )
+    return JSONResponse(
+        status_code=status_code,
+        content=payload.model_dump(mode="json"),
+    )
+
+
+@app.exception_handler(BackendError)
+async def backend_error_handler(request: Request, exc: BackendError) -> JSONResponse:
+    return _error_response(
+        status_code=exc.status_code,
+        code=exc.code,
+        message=exc.message,
+        retryable=exc.retryable,
+        request_id=get_request_id(request),
+        details=exc.details,
+    )
+
+
+@app.exception_handler(StoreError)
+async def store_error_handler(request: Request, exc: StoreError) -> JSONResponse:
+    if isinstance(exc, PaymentExpired):
+        status_code, code, message = (
+            410,
+            "PAYMENT_EXPIRED",
+            "Срок действия платёжного черновика истёк.",
+        )
+    elif isinstance(exc, StoreNotFound):
+        status_code, code, message = (
+            404,
+            "RESOURCE_NOT_FOUND",
+            "Запрошенный ресурс не найден.",
+        )
+    elif isinstance(exc, StoreConflict):
+        status_code, code, message = (
+            409,
+            "STATE_CONFLICT",
+            "Операция недопустима для текущего состояния ресурса.",
+        )
+    else:
+        status_code, code, message = (
+            400,
+            "PERSISTENCE_ERROR",
+            "Не удалось выполнить операцию с сохранёнными данными.",
+        )
+    return _error_response(
+        status_code=status_code,
+        code=code,
+        message=message,
+        retryable=False,
+        request_id=get_request_id(request),
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    # Do not echo rejected input values: they may contain financial data.
+    safe_details = [
+        {
+            "location": [str(part) for part in error.get("loc", ())],
+            "message": error.get("msg", "Invalid value."),
+            "type": error.get("type", "validation_error"),
+        }
+        for error in exc.errors()
+    ]
+    return _error_response(
+        status_code=422,
+        code="VALIDATION_ERROR",
+        message="Переданы некорректные данные запроса.",
+        retryable=False,
+        request_id=get_request_id(request),
+        details=safe_details,
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error_handler(
+    request: Request, exc: StarletteHTTPException
+) -> JSONResponse:
+    safe_message = (
+        exc.detail if isinstance(exc.detail, str) else "Запрос не может быть выполнен."
+    )
+    return _error_response(
+        status_code=exc.status_code,
+        code=f"HTTP_{exc.status_code}",
+        message=safe_message,
+        retryable=False,
+        request_id=get_request_id(request),
+    )
+
+
+@app.exception_handler(Exception)
+async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    request_id = get_request_id(request)
+    # Do not log request bodies, headers, tokens, or exception messages.
+    logger.error(
+        "Unhandled backend exception request_id=%s exception_type=%s",
+        request_id,
+        type(exc).__name__,
+    )
+    return _error_response(
+        status_code=500,
+        code="INTERNAL_ERROR",
+        message="Внутренняя ошибка сервера.",
+        retryable=False,
+        request_id=request_id,
+    )
+
 
 class ChatRequest(BaseModel):
-    session_id: str = Field(min_length=1)
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    session_id: str = Field(min_length=1, max_length=128)
     message: str = Field(min_length=1, max_length=4000)
-    client_id: str = Field(min_length=1)
+    client_id: str = Field(min_length=1, max_length=128)
+
+
+class SessionCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    client_id: str = Field(min_length=1, max_length=128)
+
+
+class RejectPaymentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    reason: str = Field(default="user_rejected", min_length=1, max_length=128)
+
 
 @app.get("/api/v1/health")
-def health():
-    return {"status": "ok", "service": "vadarod-ai-banking"}
+def health(request: Request):
+    return {
+        "status": "ok",
+        "service": "vadarod-ai-banking",
+        "persistence": "sqlite",
+        "banking_api": "not_configured",
+        "payment_confirmation": "disabled",
+        "request_id": get_request_id(request),
+    }
+
+
+@app.post("/api/v1/chat/sessions", status_code=201)
+def create_chat_session(payload: SessionCreateRequest, request: Request):
+    store: SQLiteStore = request.app.state.store
+    session_id = f"sess_{uuid4().hex}"
+    session = store.create_session(session_id, payload.client_id)
+    store.append_audit_event(
+        request_id=get_request_id(request),
+        session_id=session_id,
+        event_type="SESSION_CREATED",
+        actor="user",
+        outcome="success",
+        metadata={"client_id": payload.client_id},
+    )
+    return {
+        "session_id": session["session_id"],
+        "created_at": session["created_at"],
+        "request_id": get_request_id(request),
+    }
+
 
 @app.post("/api/v1/chat/messages")
-def chat(payload: ChatRequest):
-    if not payload.message.strip():
-        raise HTTPException(422, "message must not be empty")
+async def chat(payload: ChatRequest, request: Request):
+    store: SQLiteStore = request.app.state.store
+    try:
+        session = store.get_session(payload.session_id)
+    except StoreNotFound:
+        try:
+            session = store.create_session(payload.session_id, payload.client_id)
+        except StoreConflict:
+            session = store.get_session(payload.session_id)
+
+    if session["client_id"] != payload.client_id:
+        raise BackendError(
+            status_code=403,
+            code="SESSION_CLIENT_MISMATCH",
+            message="Сессия не принадлежит указанному клиенту.",
+        )
+
+    request_id = get_request_id(request)
+    store.append_audit_event(
+        request_id=request_id,
+        session_id=payload.session_id,
+        event_type="USER_MESSAGE_RECEIVED",
+        actor="user",
+        outcome="accepted",
+        metadata={"message_length": len(payload.message)},
+    )
+
+    stored_context = session.get("context") or {}
+    context = AgentContext.model_validate(stored_context) if stored_context else None
+    agent_input = AgentInput(
+        session_id=payload.session_id,
+        client_id=payload.client_id,
+        message=payload.message,
+        request_id=request_id,
+        context=context,
+    )
+    agent_response, next_context = await request.app.state.orchestrator.plan_async(
+        agent_input
+    )
+
+    tool_action = next(
+        (
+            action for action in agent_response.actions
+            if action.action_type == "call_tool" and action.tool_call is not None
+        ),
+        None,
+    )
+
+    if agent_response.status is AgentStatus.NEEDS_CLARIFICATION:
+        workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
+        next_context = next_context.model_copy(update={"workflow_id": workflow_id})
+        agent_response = agent_response.model_copy(update={"workflow_id": workflow_id})
+        if session.get("context", {}).get("workflow_id") != workflow_id:
+            store.create_workflow(
+                workflow_id=workflow_id,
+                session_id=payload.session_id,
+                intent=agent_response.intent.value if agent_response.intent else "unknown",
+                status="needs_clarification",
+            )
+        store.update_workflow(
+            workflow_id,
+            collected_slots=next_context.collected_slots.model_dump(mode="json"),
+            current_step="awaiting_user_input",
+            status="needs_clarification",
+        )
+
+    if tool_action is not None and tool_action.tool_call is not None:
+        tool_call = tool_action.tool_call
+        workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
+        next_context = next_context.model_copy(update={"workflow_id": workflow_id})
+        agent_response = agent_response.model_copy(update={"workflow_id": workflow_id})
+        if session.get("context", {}).get("workflow_id") != workflow_id:
+            store.create_workflow(
+                workflow_id=workflow_id,
+                session_id=payload.session_id,
+                intent=agent_response.intent.value if agent_response.intent else "unknown",
+                status="processing",
+            )
+        store.update_workflow(
+            workflow_id,
+            collected_slots=next_context.collected_slots.model_dump(mode="json"),
+            current_step="tool_execution",
+            status="processing",
+        )
+
+        result = await request.app.state.tool_executor.execute(
+            tool_call,
+            intent=agent_response.intent,
+            client_id=payload.client_id,
+        )
+        if result.success:
+            items = (result.data or {}).get("items", [])
+            if tool_call.tool_name.value == "search_documents":
+                if len(items) == 1:
+                    response_data = {"type": "transaction", "transaction": items[0]}
+                    assistant_message = "Нашёл одну операцию по указанным параметрам."
+                else:
+                    response_data = {"type": "transactions", "transactions": items}
+                    assistant_message = (
+                        f"Нашёл операций: {len(items)}."
+                        if items else "По указанным условиям операций не найдено."
+                    )
+            else:
+                response_data = {"type": "accounts", "accounts": items}
+                assistant_message = (
+                    f"Доступных счетов: {len(items)}. "
+                    "Для прогноза потребуется отдельный расчётный модуль."
+                )
+            agent_response = agent_response.model_copy(
+                update={
+                    "status": AgentStatus.COMPLETED,
+                    "assistant_message": assistant_message,
+                    "data": response_data,
+                    "source_ids": result.source_ids,
+                }
+            )
+            workflow_status, outcome = "completed", "success"
+        else:
+            agent_response = agent_response.model_copy(
+                update={
+                    "status": AgentStatus.FAILED,
+                    "assistant_message": result.error.message,
+                    "data": None,
+                }
+            )
+            workflow_status, outcome = "failed", "failed"
+
+        store.update_workflow(
+            workflow_id,
+            executed_tool_refs=[result.tool_call_id],
+            result_refs=result.source_ids,
+            current_step="tool_execution_finished",
+            status=workflow_status,
+        )
+        store.append_audit_event(
+            request_id=request_id,
+            session_id=payload.session_id,
+            workflow_id=workflow_id,
+            event_type="TOOL_EXECUTED",
+            actor="backend",
+            outcome=outcome,
+            resource_id=result.tool_call_id,
+            metadata={
+                "tool_name": result.tool_name.value,
+                "source_count": len(result.source_ids),
+                "error_code": result.error.code if result.error else None,
+            },
+        )
+
+    store.update_session_context(
+        payload.session_id, next_context.model_dump(mode="json")
+    )
+    store.append_audit_event(
+        request_id=request_id,
+        session_id=payload.session_id,
+        workflow_id=agent_response.workflow_id,
+        event_type="AGENT_RESPONSE_CREATED",
+        actor="agent",
+        outcome=agent_response.status.value,
+        metadata={
+            "intent": agent_response.intent.value if agent_response.intent else None,
+            "status": agent_response.status.value,
+        },
+    )
+
     return {
-        "session_id": payload.session_id,
-        "message_id": "placeholder",
-        "status": "needs_clarification",
-        "assistant_message": "Каркас запущен. Mock API ещё не подключены, поэтому я пока не могу достоверно искать операции или готовить платежи.",
-        "data": None,
-        "required_fields": [],
-        "workflow_id": None,
-        "request_id": "placeholder"
+        "session_id": agent_response.session_id,
+        "message_id": agent_response.message_id,
+        "status": agent_response.status.value,
+        "assistant_message": agent_response.assistant_message,
+        "data": agent_response.data,
+        "required_fields": agent_response.required_fields,
+        "workflow_id": agent_response.workflow_id,
+        "request_id": request_id,
     }
+
+@app.get("/api/v1/payments/{payment_id}")
+def get_payment(payment_id: str, request: Request):
+    store: SQLiteStore = request.app.state.store
+    draft = store.get_payment_draft(payment_id)
+    return {
+        "payment": {
+            "id": draft.payment_id,
+            "status": draft.status,
+            "amount": draft.amount,
+            "currency": draft.currency,
+            "counterparty_name": draft.counterparty_name,
+            "counterparty_account_masked": draft.counterparty_account_masked,
+            "payer_account_masked": draft.payer_account_masked,
+            "purpose": draft.purpose,
+            "review_fingerprint": draft.review_fingerprint,
+            "expires_at": draft.expires_at,
+            "version": draft.version,
+        },
+        "request_id": get_request_id(request),
+    }
+
+
+@app.get("/api/v1/activity")
+def get_activity(
+    request: Request,
+    session_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    store: SQLiteStore = request.app.state.store
+    if session_id is not None:
+        store.get_session(session_id)
+    return {
+        "events": store.list_audit_events(session_id=session_id, limit=limit),
+        "request_id": get_request_id(request),
+    }
+
 
 @app.post("/api/v1/payments/{payment_id}/confirm")
 def confirm_payment(payment_id: str):
-    # Fail closed until exact sign/send API contract and human approval gate are implemented.
-    raise HTTPException(501, "Payment confirmation is disabled in scaffold mode.")
+    # Fail closed until the organiser's exact sign/send contract and a
+    # documented, version-bound human confirmation flow are integrated.
+    raise BackendError(
+        status_code=501,
+        code="PAYMENT_CONFIRMATION_DISABLED",
+        message="Подтверждение платежей пока отключено.",
+    )
+
 
 @app.post("/api/v1/payments/{payment_id}/reject")
-def reject_payment(payment_id: str):
-    return {"payment_id": payment_id, "status": "rejected",
-            "message": "Черновик отклонён. Отправка не выполнялась.", "audit_event_id": None}
+def reject_payment(
+    payment_id: str,
+    request: Request,
+    payload: RejectPaymentRequest | None = None,
+):
+    store: SQLiteStore = request.app.state.store
+    reason = payload.reason if payload is not None else "user_rejected"
+    draft = store.reject_payment(
+        payment_id,
+        request_id=get_request_id(request),
+        actor="user",
+        reason=reason,
+    )
+    if draft.status == "expired":
+        raise BackendError(
+            status_code=410,
+            code="PAYMENT_EXPIRED",
+            message="Срок действия платёжного черновика истёк; отправка не выполнялась.",
+        )
+
+    events = store.list_audit_events(session_id=draft.session_id, limit=500)
+    audit_event = next(
+        (
+            event
+            for event in events
+            if event["resource_id"] == payment_id
+            and event["event_type"] == "PAYMENT_REJECTED"
+        ),
+        None,
+    )
+    return {
+        "payment_id": payment_id,
+        "status": draft.status,
+        "message": "Черновик отклонён. Отправка не выполнялась.",
+        "audit_event_id": audit_event["event_id"] if audit_event else None,
+        "request_id": get_request_id(request),
+    }
