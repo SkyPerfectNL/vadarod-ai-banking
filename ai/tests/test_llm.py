@@ -21,8 +21,8 @@ def _provider(handler) -> OpenAIResponsesProvider:
     return OpenAIResponsesProvider(
         OpenAIResponsesConfig(
             api_key="test-key",
-            model="gpt-6.2-sol",
-            base_url="https://llm.example.test/v1",
+            model="openai/gpt-oss-20b",
+            base_url="https://api.groq.com/openai/v1",
         ),
         transport=httpx.MockTransport(handler),
     )
@@ -31,10 +31,10 @@ def _provider(handler) -> OpenAIResponsesProvider:
 def test_provider_sends_structured_request_and_parses_response() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
-        assert request.url.path == "/v1/responses"
+        assert request.url.path == "/openai/v1/responses"
         assert request.headers["Authorization"] == "Bearer test-key"
         body = json.loads(request.content)
-        assert body["model"] == "gpt-6.2-sol"
+        assert body["model"] == "openai/gpt-oss-20b"
         assert body["store"] is False
         assert body["text"]["format"]["type"] == "json_schema"
 
@@ -173,3 +173,42 @@ def test_model_cannot_override_ambiguous_generic_rubles() -> None:
 
     assert merged.slots.amount == Decimal("500")
     assert merged.slots.currency is None
+
+
+
+def test_groq_environment_configuration(monkeypatch) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test-key")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("GROQ_BASE_URL", raising=False)
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+
+    config = OpenAIResponsesConfig.from_env()
+
+    assert config is not None
+    assert config.api_key == "groq-test-key"
+    assert config.model == "openai/gpt-oss-20b"
+    assert config.base_url == "https://api.groq.com/openai/v1"
+
+
+def test_openai_environment_compatibility(monkeypatch) -> None:
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
+    monkeypatch.delenv("GROQ_BASE_URL", raising=False)
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+
+    config = OpenAIResponsesConfig.from_env()
+
+    assert config is not None
+    assert config.api_key == "openai-test-key"
+    assert config.base_url == "https://api.openai.com/v1"
+
+
+def test_missing_provider_key_disables_llm_provider(monkeypatch) -> None:
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    assert OpenAIResponsesConfig.from_env() is None
