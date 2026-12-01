@@ -227,4 +227,4 @@ class ToolRegistry:
         if "currency" in filters:
             currency = filters["currency"]
             if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
-                raise ToolRegistryError("currency must be an ISO 4217 code")
+                raise ToolRegistryError("currency must be a three-letter uppercase code")
