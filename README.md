@@ -16,7 +16,7 @@ No real bank sandbox or real-money transfer is provided or required. Use only su
 
 ## Safety
 - Never use real customer data.
-- Never send bank-provided data, including synthetic data, to a public LLM without explicit organiser permission. Prefer a local model or approved protected environment.
+- Per the team's organiser clarification, team-generated synthetic data may be sent to the team's chosen LLM provider. Never send real customer data, live account details, credentials, API tokens, signatures or OTPs.
 - Never initiate a payment-changing action without a separate explicit user confirmation.
 - Show full payment details before confirmation.
 - Rejection or silence means no submission.
