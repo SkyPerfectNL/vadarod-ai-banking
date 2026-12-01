@@ -11,6 +11,7 @@ from .models import (
     AgentAction,
     AgentContext,
     AgentInput,
+    ParsedMessage,
     AgentIntent,
     AgentResponse,
     AgentStatus,
@@ -58,7 +59,7 @@ class AgentOrchestrator:
     def _plan_parsed(
         self,
         payload: AgentInput,
-        parsed,
+        parsed: ParsedMessage,
     ) -> tuple[AgentResponse, AgentContext]:
         context = self._context_manager.update(payload.context, parsed, payload.message)
         intent = context.active_intent or AgentIntent.UNKNOWN
@@ -79,7 +80,7 @@ class AgentOrchestrator:
                     payload,
                     context,
                     intent,
-                    "За какой период или у какого получателя искать операции?",
+                    "За какой период искать операции?",
                     "period",
                 )
             if slots.amount is not None and slots.currency is None:
