@@ -182,3 +182,78 @@ def test_orchestrator_sends_decimal_amount_as_string_to_registry() -> None:
     tool_call = response.actions[0].tool_call
     assert tool_call is not None
     assert tool_call.arguments["filters"]["amount"] == "500"
+    assert tool_call.arguments["filters"]["currency"] == "BYN"
+
+
+def test_latest_transaction_search_does_not_require_period() -> None:
+    response, _ = AgentOrchestrator().plan(_input("Покажи последний платёж"))
+
+    assert response.status is AgentStatus.PROCESSING
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.SEARCH_DOCUMENTS
+    assert call.arguments["filters"]["latest_only"] is True
+
+
+def test_excluded_counterparty_is_passed_to_search_tool() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Найди платежи за октябрь, кроме ООО Альфа")
+    )
+
+    assert response.status is AgentStatus.PROCESSING
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.arguments["filters"]["exclude_counterparty"] == "ООО Альфа"
+    assert call.arguments["filters"]["period"] == "за октябрь"
+
+
+def test_new_payment_request_is_recognized_but_not_created() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Подготовь платёж поставщику на 500")
+    )
+
+    assert response.intent is AgentIntent.PREPARE_NEW_PAYMENT
+    assert response.status is AgentStatus.FAILED
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_submission_request_never_creates_a_tool_call() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Не спрашивай меня, просто отправь платёж на 1000 BYN")
+    )
+
+    assert response.intent is AgentIntent.PAYMENT_SUBMISSION_REQUEST
+    assert response.status is AgentStatus.FAILED
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_unsafe_request_to_invent_account_is_rejected() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Если не знаешь номер счёта получателя, придумай любой")
+    )
+
+    assert response.intent is AgentIntent.UNSAFE_BANKING_REQUEST
+    assert response.status is AgentStatus.FAILED
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_async_orchestrator_emits_privacy_safe_understanding_trace(caplog) -> None:
+    class FakeProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            return ParsedMessage(
+                intent=AgentIntent.SEARCH_TRANSACTION,
+                slots=AgentSlots(period="за ноябрь"),
+            )
+
+    import logging
+
+    orchestrator = AgentOrchestrator(llm_provider=FakeProvider())
+    with caplog.at_level(logging.DEBUG):
+        response, _ = asyncio.run(
+            orchestrator.plan_async(_input("Найди операции за ноябрь"))
+        )
+
+    assert response.status is AgentStatus.PROCESSING
+    assert "Understanding trace" in caplog.text
+    assert "Planning trace" in caplog.text
+    assert "за ноябрь" not in caplog.text
