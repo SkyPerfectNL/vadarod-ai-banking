@@ -132,8 +132,8 @@ class AgentOrchestrator:
                     payload,
                     context,
                     intent,
-                    "Уточните, какие операции найти: укажите контрагента, период или сумму.",
-                    None,
+                    "За какой период искать операции?",
+                    "period",
                 )
             if slots.amount is not None and slots.currency is None:
                 return self._clarification(
