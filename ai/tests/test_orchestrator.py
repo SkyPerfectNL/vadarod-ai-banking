@@ -339,3 +339,33 @@ def test_async_orchestrator_keeps_unclassified_balance_question_local() -> None:
 
     assert response.status is AgentStatus.NEEDS_CLARIFICATION
     assert response.intent is None
+
+
+
+def test_async_orchestrator_keeps_active_banking_context_turn_local_without_pending_field() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("banking workflow continuation must stay local")
+
+    context = AgentContext(
+        active_intent=AgentIntent.FINANCIAL_FORECAST,
+        collected_slots=AgentSlots(account="Основной счёт"),
+    )
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, _ = asyncio.run(orchestrator.plan_async(_input("да", context)))
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+
+
+def test_async_orchestrator_keeps_card_number_like_text_local() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("card number-like data must not be sent to the LLM")
+
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, _ = asyncio.run(
+        orchestrator.plan_async(_input("Номер карты 4111 1111 1111 1111"))
+    )
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert response.intent is None
