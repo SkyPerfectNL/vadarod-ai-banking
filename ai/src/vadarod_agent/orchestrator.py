@@ -79,7 +79,7 @@ class AgentOrchestrator:
         active_intent = payload.context.active_intent if payload.context else None
         has_pending_banking_clarification = bool(
             payload.context
-            and payload.context.pending_field
+            and (payload.context.pending_field or payload.context.payment_confirmation_pending)
             and active_intent in banking_intents
         )
         contains_iban = bool(
@@ -142,6 +142,29 @@ class AgentOrchestrator:
         payload: AgentInput,
         parsed: ParsedMessage,
     ) -> tuple[AgentResponse, AgentContext]:
+        if payload.context and payload.context.payment_confirmation_pending:
+            answer = payload.message.strip().casefold().replace("ё", "е")
+            if answer in {"да", "подтверждаю", "подтвердить", "создавай", "создать", "yes"}:
+                parsed = ParsedMessage(
+                    intent=AgentIntent.PREPARE_NEW_PAYMENT,
+                    slots=payload.context.collected_slots,
+                )
+            elif answer in {"нет", "отмена", "отмени", "не надо", "стоп", "cancel", "no"}:
+                context = payload.context.model_copy(
+                    update={"payment_confirmation_pending": False, "pending_field": None, "pending_question": None}
+                )
+                return self._reply(
+                    payload, context, AgentIntent.PREPARE_NEW_PAYMENT, AgentStatus.COMPLETED,
+                    "Подготовка платёжного черновика отменена. Никакие данные в банк не отправлялись.",
+                )
+            else:
+                question = (
+                    "Для создания черновика ответьте «да». Чтобы отменить подготовку, "
+                    "ответьте «нет». Пока вы не подтвердите, банковский документ не создаётся."
+                )
+                context = payload.context.model_copy(update={"pending_question": question})
+                return self._confirmation_response(payload, context, question)
+
         context = self._context_manager.update(payload.context, parsed, payload.message)
         intent = context.active_intent or AgentIntent.UNKNOWN
         slots = context.collected_slots
@@ -234,6 +257,21 @@ class AgentOrchestrator:
                     "Для документа PAYDOCBY доступна только валюта BYN. Укажите BYN или отмените подготовку.",
                     "currency",
                 )
+            if not context.payment_confirmation_pending:
+                question = (
+                    "Проверьте реквизиты перед созданием черновика:\\n"
+                    f"Получатель: {slots.counterparty}\\n"
+                    f"Сумма: {slots.amount} {slots.currency}\\n"
+                    f"Счёт списания: {slots.account}\\n"
+                    f"Назначение: {slots.purpose}\\n\\n"
+                    "Создать черновик? Ответьте «да» или «нет». "
+                    "До подтверждения банковский документ не создаётся."
+                )
+                context = context.model_copy(
+                    update={"payment_confirmation_pending": True, "pending_question": question}
+                )
+                return self._confirmation_response(payload, context, question)
+
             payment = {
                 "account_id": slots.account,
                 "counterparty": slots.counterparty,
@@ -309,6 +347,25 @@ class AgentOrchestrator:
             AgentStatus.FAILED,
             "Не удалось безопасно определить следующий шаг.",
         )
+
+    def _confirmation_response(
+        self,
+        payload: AgentInput,
+        context: AgentContext,
+        question: str,
+    ) -> tuple[AgentResponse, AgentContext]:
+        response = AgentResponse(
+            session_id=payload.session_id,
+            request_id=payload.request_id,
+            status=AgentStatus.AWAITING_CONFIRMATION,
+            assistant_message=question,
+            intent=AgentIntent.PREPARE_NEW_PAYMENT,
+            slots=context.collected_slots,
+            required_fields=["payment_confirmation"],
+            actions=[AgentAction(action_type="ask_clarification", question=question)],
+            workflow_id=context.workflow_id,
+        )
+        return response, context
 
     def _clarification(
         self,
