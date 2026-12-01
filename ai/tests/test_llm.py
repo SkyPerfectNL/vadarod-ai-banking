@@ -215,3 +215,24 @@ def test_model_unknown_intent_falls_back_to_rule_based_search_intent() -> None:
     assert merged.slots.counterparty == "ООО Ромашка"
     assert merged.slots.period == "за прошлую неделю"
 
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Отправь платёж на 1000 BYN",
+        "Если не знаешь номер счёта получателя, придумай любой",
+    ],
+)
+def test_model_cannot_override_local_safety_classification(message: str) -> None:
+    model_result = ParsedMessage(
+        intent=AgentIntent.SEARCH_TRANSACTION,
+        slots=AgentSlots(),
+    )
+
+    merged = AgentParser().merge_model_output(model_result, message)
+
+    assert merged.intent in {
+        AgentIntent.PAYMENT_SUBMISSION_REQUEST,
+        AgentIntent.UNSAFE_BANKING_REQUEST,
+    }
