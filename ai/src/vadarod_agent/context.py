@@ -12,7 +12,8 @@ from .models import AgentContext, AgentIntent, AgentSlots, ParsedMessage
 
 _CONTROL_ANSWERS = {
     "да", "нет", "ок", "окей", "хорошо", "отмена", "отмени", "стоп",
-    "привет", "здравствуйте", "не знаю", "не помню",
+    "привет", "здравствуйте", "не знаю", "не помню", "не хочу", "не надо",
+    "назад", "отбой", "cancel", "stop", "no", "yes",
 }
 _CURRENCY_ANSWERS = {
     "byn": "BYN",
