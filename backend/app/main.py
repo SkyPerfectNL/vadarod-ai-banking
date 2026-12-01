@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.errors import BackendError, ErrorEnvelope
 from app.core.request_id import RequestIdMiddleware, get_request_id
+from app.core.identity import assert_client_id_claim, get_authenticated_client_id, require_resource_owner
 from vadarod_agent import AgentContext, AgentInput, AgentOrchestrator
 from vadarod_agent.models import AgentStatus
 
@@ -206,15 +207,17 @@ def health(request: Request):
 @app.post("/api/v1/chat/sessions", status_code=201)
 def create_chat_session(payload: SessionCreateRequest, request: Request):
     store: SQLiteStore = request.app.state.store
+    authenticated_client_id = get_authenticated_client_id(request)
+    assert_client_id_claim(payload.client_id, authenticated_client_id)
     session_id = f"sess_{uuid4().hex}"
-    session = store.create_session(session_id, payload.client_id)
+    session = store.create_session(session_id, authenticated_client_id)
     store.append_audit_event(
         request_id=get_request_id(request),
         session_id=session_id,
         event_type="SESSION_CREATED",
         actor="user",
         outcome="success",
-        metadata={"client_id": payload.client_id},
+        metadata={"client_id": authenticated_client_id},
     )
     return {
         "session_id": session["session_id"],
@@ -226,20 +229,10 @@ def create_chat_session(payload: SessionCreateRequest, request: Request):
 @app.post("/api/v1/chat/messages")
 async def chat(payload: ChatRequest, request: Request):
     store: SQLiteStore = request.app.state.store
-    try:
-        session = store.get_session(payload.session_id)
-    except StoreNotFound:
-        try:
-            session = store.create_session(payload.session_id, payload.client_id)
-        except StoreConflict:
-            session = store.get_session(payload.session_id)
-
-    if session["client_id"] != payload.client_id:
-        raise BackendError(
-            status_code=403,
-            code="SESSION_CLIENT_MISMATCH",
-            message="Сессия не принадлежит указанному клиенту.",
-        )
+    authenticated_client_id = get_authenticated_client_id(request)
+    assert_client_id_claim(payload.client_id, authenticated_client_id)
+    session = store.get_session(payload.session_id)
+    require_resource_owner(session["client_id"], authenticated_client_id)
 
     request_id = get_request_id(request)
     store.append_audit_event(
@@ -255,7 +248,7 @@ async def chat(payload: ChatRequest, request: Request):
     context = AgentContext.model_validate(stored_context) if stored_context else None
     agent_input = AgentInput(
         session_id=payload.session_id,
-        client_id=payload.client_id,
+        client_id=authenticated_client_id,
         message=payload.message,
         request_id=request_id,
         context=context,
@@ -292,7 +285,7 @@ async def chat(payload: ChatRequest, request: Request):
         result = await request.app.state.tool_executor.execute(
             tool_call,
             intent=agent_response.intent,
-            client_id=payload.client_id,
+            client_id=authenticated_client_id,
         )
         if result.success:
             items = (result.data or {}).get("items", [])
@@ -383,7 +376,9 @@ async def chat(payload: ChatRequest, request: Request):
 @app.get("/api/v1/payments/{payment_id}")
 def get_payment(payment_id: str, request: Request):
     store: SQLiteStore = request.app.state.store
+    authenticated_client_id = get_authenticated_client_id(request)
     draft = store.get_payment_draft(payment_id)
+    require_resource_owner(draft.client_id, authenticated_client_id)
     return {
         "payment": {
             "id": draft.payment_id,
@@ -409,10 +404,12 @@ def get_activity(
     limit: int = Query(default=100, ge=1, le=500),
 ):
     store: SQLiteStore = request.app.state.store
+    authenticated_client_id = get_authenticated_client_id(request)
     if session_id is not None:
-        store.get_session(session_id)
+        session = store.get_session(session_id)
+        require_resource_owner(session["client_id"], authenticated_client_id)
     return {
-        "events": store.list_audit_events(session_id=session_id, limit=limit),
+        "events": store.list_audit_events(session_id=session_id, client_id=authenticated_client_id, limit=limit),
         "request_id": get_request_id(request),
     }
 
@@ -435,6 +432,9 @@ def reject_payment(
     payload: RejectPaymentRequest | None = None,
 ):
     store: SQLiteStore = request.app.state.store
+    authenticated_client_id = get_authenticated_client_id(request)
+    existing_draft = store.get_payment_draft(payment_id)
+    require_resource_owner(existing_draft.client_id, authenticated_client_id)
     reason = payload.reason if payload is not None else "user_rejected"
     draft = store.reject_payment(
         payment_id,

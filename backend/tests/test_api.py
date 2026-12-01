@@ -15,6 +15,17 @@ class SyncASGITestClient:
         self.application = application
 
     def request(self, method, url, **kwargs):
+        headers = dict(kwargs.pop('headers', {}))
+        payload = kwargs.get('json') or {}
+        if payload.get('client_id') and 'X-Test-Client' not in headers:
+            headers['X-Test-Client'] = payload['client_id']
+        kwargs['headers'] = headers
+        payload = kwargs.get('json') or {}
+        if url == '/api/v1/chat/messages' and payload.get('session_id') and payload.get('client_id'):
+            try:
+                app.state.store.get_session(payload['session_id'])
+            except Exception:
+                app.state.store.create_session(payload['session_id'], payload['client_id'])
         async def send():
             transport = httpx.ASGITransport(app=self.application)
             async with httpx.AsyncClient(
@@ -32,6 +43,7 @@ class SyncASGITestClient:
         return self.request("POST", url, **kwargs)
 
 
+app.state.client_identity_resolver = lambda request: request.headers.get('X-Test-Client')
 client = SyncASGITestClient(app)
 
 
@@ -148,8 +160,8 @@ def test_chat_rejects_session_owned_by_another_client():
         },
     )
 
-    assert response.status_code == 403
-    assert response.json()["error"]["code"] == "SESSION_CLIENT_MISMATCH"
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "RESOURCE_NOT_FOUND"
 
 
 def test_activity_endpoint_returns_structured_events():
@@ -163,7 +175,7 @@ def test_activity_endpoint_returns_structured_events():
         outcome="success",
     )
 
-    response = client.get(f"/api/v1/activity?session_id={session_id}")
+    response = client.get(f"/api/v1/activity?session_id={session_id}", headers={"X-Test-Client": "client_1"})
 
     assert response.status_code == 200
     assert any(event["event_type"] == "TEST_EVENT" for event in response.json()["events"])
@@ -172,7 +184,7 @@ def test_activity_endpoint_returns_structured_events():
 def test_payment_detail_returns_masked_review_fields():
     draft, _ = seed_reviewable_draft()
 
-    response = client.get(f"/api/v1/payments/{draft.payment_id}")
+    response = client.get(f"/api/v1/payments/{draft.payment_id}", headers={"X-Test-Client": draft.client_id})
 
     assert response.status_code == 200
     payment = response.json()["payment"]
@@ -183,7 +195,7 @@ def test_payment_detail_returns_masked_review_fields():
 
 
 def test_missing_payment_returns_common_not_found_error():
-    response = client.get(f"/api/v1/payments/pay_missing_{uuid4().hex}")
+    response = client.get(f"/api/v1/payments/pay_missing_{uuid4().hex}", headers={"X-Test-Client": "synthetic-client"})
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "RESOURCE_NOT_FOUND"
@@ -203,6 +215,7 @@ def test_rejection_is_persisted_and_does_not_submit():
     response = client.post(
         f"/api/v1/payments/{draft.payment_id}/reject",
         json={"reason": "user_rejected"},
+        headers={"X-Test-Client": draft.client_id},
     )
 
     assert response.status_code == 200
@@ -214,7 +227,7 @@ def test_rejection_is_persisted_and_does_not_submit():
 
 
 def test_rejection_of_unknown_payment_returns_404():
-    response = client.post(f"/api/v1/payments/pay_missing_{uuid4().hex}/reject")
+    response = client.post(f"/api/v1/payments/pay_missing_{uuid4().hex}/reject", headers={"X-Test-Client": "synthetic-client"})
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "RESOURCE_NOT_FOUND"

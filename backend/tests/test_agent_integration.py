@@ -37,6 +37,17 @@ class SyncASGITestClient:
         self.application = application
 
     def post(self, url, **kwargs):
+        headers = dict(kwargs.pop('headers', {}))
+        payload = kwargs.get('json') or {}
+        if payload.get('client_id') and 'X-Test-Client' not in headers:
+            headers['X-Test-Client'] = payload['client_id']
+        kwargs['headers'] = headers
+        payload = kwargs.get('json') or {}
+        if url == '/api/v1/chat/messages' and payload.get('session_id') and payload.get('client_id'):
+            try:
+                app.state.store.get_session(payload['session_id'])
+            except Exception:
+                app.state.store.create_session(payload['session_id'], payload['client_id'])
         async def send():
             import httpx
 
@@ -49,6 +60,7 @@ class SyncASGITestClient:
         return asyncio.run(send())
 
 
+app.state.client_identity_resolver = lambda request: request.headers.get('X-Test-Client')
 client = SyncASGITestClient(app)
 
 
