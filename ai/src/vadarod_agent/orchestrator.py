@@ -6,6 +6,7 @@ orchestrator chooses an allow-listed tool; Backend remains the policy boundary.
 from __future__ import annotations
 
 import logging
+import re
 
 from .context import AgentContextManager
 from .llm import (
@@ -28,6 +29,46 @@ from .tool_registry import ToolRegistry
 
 
 logger = logging.getLogger(__name__)
+
+
+_BANKING_INTENTS = frozenset(
+    {
+        AgentIntent.SEARCH_TRANSACTION,
+        AgentIntent.PREPARE_REPEAT_PAYMENT,
+        AgentIntent.PREPARE_NEW_PAYMENT,
+        AgentIntent.FINANCIAL_FORECAST,
+        AgentIntent.EXPLAIN_LAST_ACTION,
+        AgentIntent.PAYMENT_SUBMISSION_REQUEST,
+        AgentIntent.UNSAFE_BANKING_REQUEST,
+    }
+)
+# Accepts compact and human-formatted IBANs, e.g. BY00BANK... or BY00 BANK ....
+_IBAN_PATTERN = re.compile(
+    r"(?<![A-Z0-9])[A-Z]{2}\\s*\\d{2}(?:[\\s-]?[A-Z0-9]){11,30}(?![A-Z0-9])",
+    re.IGNORECASE,
+)
+
+
+def _requires_local_understanding(payload: AgentInput, parsed: ParsedMessage) -> bool:
+    """Keep banking intent, sensitive identifiers and financial details out of public LLMs."""
+    context = payload.context
+    pending_banking_clarification = bool(
+        context
+        and context.pending_field is not None
+        and context.active_intent in _BANKING_INTENTS
+    )
+    contains_iban = _IBAN_PATTERN.search(payload.message) is not None
+    contains_explicit_money = (
+        parsed.slots.amount is not None and parsed.slots.currency is not None
+    )
+
+    return (
+        parsed.intent in _BANKING_INTENTS
+        or pending_banking_clarification
+        or parsed.slots.account is not None
+        or contains_iban
+        or contains_explicit_money
+    )
 
 
 class AgentOrchestrator:
@@ -61,6 +102,14 @@ class AgentOrchestrator:
             return self.plan(payload)
 
         deterministic = self._parser.parse(payload)
+        if _requires_local_understanding(payload, deterministic):
+            # Do not log message text, account identifiers, counterparties or amounts.
+            logger.debug(
+                "Banking or sensitive financial input kept local request_id=%s",
+                payload.request_id,
+            )
+            return self._plan_parsed(payload, deterministic)
+
         try:
             model_result = await self._llm_provider.understand(payload.message)
             parsed = self._parser.merge_model_output(model_result, payload.message)
