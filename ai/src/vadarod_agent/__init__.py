@@ -14,13 +14,17 @@ from .models import (
     ToolName,
     ToolResult,
 )
+from .context import AgentContextManager
+from .orchestrator import AgentOrchestrator
 from .parser import AgentParser
 
 __all__ = [
     "AgentAction",
+    "AgentContextManager",
     "AgentContext",
     "AgentInput",
     "AgentIntent",
+    "AgentOrchestrator",
     "AgentParser",
     "AgentResponse",
     "AgentSlots",
