@@ -32,7 +32,7 @@ app.state.store = SQLiteStore.from_database_url(
     os.getenv("DATABASE_URL", "sqlite:///./vadarod.db")
 )
 app.state.orchestrator = AgentOrchestrator.from_env()
-# Real organiser endpoints stay disabled until their official contract is verified.
+# Enable the verified read-only organiser adapter only with deployment credentials.
 try:
     app.state.banking_adapter = BankingMockHttpAdapter.from_env()
 except (KeyError, ValueError):

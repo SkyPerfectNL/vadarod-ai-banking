@@ -12,20 +12,20 @@ Run from this directory:
 
 Swagger: http://localhost:8000/docs
 
-The application uses SQLite by default at \`./vadarod.db\`. Override the location
-with \`DATABASE_URL=sqlite:///./vadarod.db\`. The database file must remain local
+The application uses SQLite by default at `./vadarod.db`. Override the location
+with `DATABASE_URL=sqlite:///./vadarod.db`. The database file must remain local
 and must not be committed.
 
 ## Banking Mock API
 
 The backend connects to the organiser's read-only endpoints through
-\`app/banking/http_adapter.py\`. Configure \`BANKING_API_BASE_URL\` (HTTPS) and
-\`BANKING_API_TOKEN\` (JWT). Optionally set \`BANKING_API_TIMEOUT_SECONDS\`
+`app/banking/http_adapter.py`. Configure `BANKING_API_BASE_URL` (HTTPS) and
+`BANKING_API_TOKEN` (JWT). Optionally set `BANKING_API_TIMEOUT_SECONDS`
 (default 10, maximum 30).
 
 Without valid configuration the backend fails closed and sends no banking
-request. The adapter sends \`Authorization: Bearer …\` and a UUID
-\`X-Request-ID\` with each call.
+request. The adapter sends `Authorization: Bearer …` and a UUID
+`X-Request-ID` with each call.
 
 Supported read operations: client profile, owned account list, account balance,
 counterparty search, document search, document lookup and document status.
@@ -36,18 +36,18 @@ and UNP values are masked before returning data to the agent.
 Payment create/fill/sign/send endpoints are not exposed to the AI. Payment
 confirmation remains a separate disabled human-controlled workflow. Exact
 organiser request/response mappings are recorded in the root
-\`API_MOCK_MAPPING.md\`.
+`API_MOCK_MAPPING.md`.
 
 ## Current API surface
 
-- \`GET /api/v1/health\` — backend and banking adapter readiness.
-- \`POST /api/v1/chat/sessions\` — create a persisted session.
-- \`POST /api/v1/chat/messages\` — call the AI Orchestrator, persist its context
+- `GET /api/v1/health` — backend and banking adapter readiness.
+- `POST /api/v1/chat/sessions` — create a persisted session.
+- `POST /api/v1/chat/messages` — call the AI Orchestrator, persist its context
   and workflow id, and execute Backend-allow-listed tools.
-- \`GET /api/v1/payments/{payment_id}\` — read a stored draft with masked account details.
-- \`POST /api/v1/payments/{payment_id}/reject\` — persist user rejection of a draft.
-- \`GET /api/v1/activity?session_id=...\` — read structured audit events.
-- \`POST /api/v1/payments/{payment_id}/confirm\` — deliberately disabled (501).
+- `GET /api/v1/payments/{payment_id}` — read a stored draft with masked account details.
+- `POST /api/v1/payments/{payment_id}/reject` — persist user rejection of a draft.
+- `GET /api/v1/activity?session_id=...` — read structured audit events.
+- `POST /api/v1/payments/{payment_id}/confirm` — deliberately disabled (501).
 
 ## Persistence and payment safety
 
