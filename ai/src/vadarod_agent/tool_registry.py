@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from .models import AgentIntent, ToolCall, ToolName
@@ -219,7 +219,7 @@ class ToolRegistry:
         if "amount" in filters:
             try:
                 amount = Decimal(str(filters["amount"]))
-            except Exception as exc:
+            except (InvalidOperation, TypeError, ValueError) as exc:
                 raise ToolRegistryError("amount must be a valid decimal") from exc
             if not amount.is_finite() or amount <= 0:
                 raise ToolRegistryError("amount must be greater than zero")
