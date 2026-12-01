@@ -158,6 +158,7 @@ class OpenAIResponsesProvider:
             "model": self._config.model,
             "instructions": _SYSTEM_INSTRUCTIONS,
             "input": message,
+            "store": False,
             "max_output_tokens": self._config.max_output_tokens,
             "text": {
                 "format": {
