@@ -130,7 +130,7 @@ class AgentContextManager:
                 return compact
             if re.fullmatch(r"\d{4}", compact):
                 return compact
-            if re.fullmatch(r"(?:основн\w*|текущ\w*|зарплатн\w*|сберегательн\w*)\s+сч[её]т", answer, re.IGNORECASE):
+            if re.fullmatch(r"(?:основн\w*|текущ\w*|зарплатн\w*|сберегательн\w*)\s+сч[её]т(?:а|у|ом|ов)?", answer, re.IGNORECASE):
                 return answer
             return None
 
