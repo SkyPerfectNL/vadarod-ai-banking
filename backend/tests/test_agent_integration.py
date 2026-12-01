@@ -1,0 +1,176 @@
+import asyncio
+from uuid import uuid4
+
+from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter
+from app.main import app
+from vadarod_agent.models import AgentIntent, ToolCall, ToolName
+
+
+class FakeBankingAdapter:
+    async def search_documents(self, client_id, filters):
+        return [
+            {
+                "id": "doc_synthetic_001",
+                "date": "2026-11-28",
+                "amount": "125.40",
+                "currency": "BYN",
+                "counterparty_name": "Синтетическое ООО Альфа",
+                "purpose": "Тестовая поставка",
+                "source": "synthetic_fixture",
+            }
+        ]
+
+    async def list_accounts(self, client_id):
+        return [
+            {
+                "id": "acc_synthetic_001",
+                "name": "Основной счёт",
+                "currency": "BYN",
+                "balance": "2500.00",
+                "source": "synthetic_fixture",
+            }
+        ]
+
+
+class SyncASGITestClient:
+    def __init__(self, application):
+        self.application = application
+
+    def post(self, url, **kwargs):
+        async def send():
+            import httpx
+
+            transport = httpx.ASGITransport(app=self.application)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://testserver"
+            ) as client:
+                return await client.post(url, **kwargs)
+
+        return asyncio.run(send())
+
+
+client = SyncASGITestClient(app)
+
+
+def test_executor_rejects_tool_outside_backend_allowlist():
+    call = ToolCall(
+        tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+        arguments={
+            "client_id": "client-1",
+            "validated_payment": {"amount": "1.00"},
+        },
+    )
+    result = asyncio.run(
+        ToolExecutor(FakeBankingAdapter()).execute(
+            call,
+            intent=AgentIntent.PREPARE_REPEAT_PAYMENT,
+            client_id="client-1",
+        )
+    )
+    assert result.success is False
+    assert result.error.code == "TOOL_NOT_ALLOWED"
+
+
+def test_executor_binds_tool_to_session_client():
+    call = ToolCall(
+        tool_name=ToolName.SEARCH_DOCUMENTS,
+        arguments={"client_id": "other-client", "filters": {"latest_only": True}},
+    )
+    result = asyncio.run(
+        ToolExecutor(FakeBankingAdapter()).execute(
+            call,
+            intent=AgentIntent.SEARCH_TRANSACTION,
+            client_id="session-client",
+        )
+    )
+    assert result.success is False
+    assert result.error.code == "CLIENT_SCOPE_MISMATCH"
+
+
+def test_executor_fails_closed_when_banking_api_is_unconfigured():
+    call = ToolCall(
+        tool_name=ToolName.SEARCH_DOCUMENTS,
+        arguments={"client_id": "client-1", "filters": {"latest_only": True}},
+    )
+    result = asyncio.run(
+        ToolExecutor(UnavailableBankingAdapter()).execute(
+            call,
+            intent=AgentIntent.SEARCH_TRANSACTION,
+            client_id="client-1",
+        )
+    )
+    assert result.success is False
+    assert result.error.code == "BANKING_API_NOT_CONFIGURED"
+
+
+def test_chat_runs_orchestrator_and_executor_and_persists_context(monkeypatch):
+    app.state.tool_executor = ToolExecutor(FakeBankingAdapter())
+    session_id = f"sess_{uuid4().hex}"
+    client_id = f"client_{uuid4().hex}"
+
+    response = client.post(
+        "/api/v1/chat/messages",
+        json={
+            "session_id": session_id,
+            "message": "Покажи последний платёж",
+            "client_id": client_id,
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "completed"
+    assert body["data"]["type"] == "transaction"
+    assert body["data"]["transaction"]["id"] == "doc_synthetic_001"
+    assert body["request_id"] == response.headers["X-Request-ID"]
+
+    saved = app.state.store.get_session(session_id)
+    assert saved["context"]["active_intent"] == "search_transaction"
+    events = app.state.store.list_audit_events(session_id=session_id)
+    assert any(event["event_type"] == "TOOL_EXECUTED" for event in events)
+
+
+def test_chat_persists_clarification_context_between_messages(monkeypatch):
+    app.state.tool_executor = ToolExecutor(FakeBankingAdapter())
+    session_id = f"sess_{uuid4().hex}"
+    client_id = f"client_{uuid4().hex}"
+
+    first = client.post(
+        "/api/v1/chat/messages",
+        json={
+            "session_id": session_id,
+            "message": "Покажи операции",
+            "client_id": client_id,
+        },
+    )
+    assert first.status_code == 200
+    assert first.json()["status"] == "needs_clarification"
+    assert first.json()["required_fields"] == ["period"]
+
+    second = client.post(
+        "/api/v1/chat/messages",
+        json={
+            "session_id": session_id,
+            "message": "за ноябрь",
+            "client_id": client_id,
+        },
+    )
+    assert second.status_code == 200
+    assert second.json()["status"] == "completed"
+    assert second.json()["data"]["type"] == "transaction"
+
+
+def test_chat_does_not_claim_success_when_banking_adapter_is_unconfigured(monkeypatch):
+    app.state.tool_executor = ToolExecutor(UnavailableBankingAdapter())
+    response = client.post(
+        "/api/v1/chat/messages",
+        json={
+            "session_id": f"sess_{uuid4().hex}",
+            "message": "Покажи последний платёж",
+            "client_id": f"client_{uuid4().hex}",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "failed"
+    assert response.json()["data"] is None
+    assert "не настроен" in response.json()["assistant_message"]
