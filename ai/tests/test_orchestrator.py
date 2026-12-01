@@ -237,25 +237,21 @@ def test_unsafe_request_to_invent_account_is_rejected() -> None:
     assert all(action.action_type != "call_tool" for action in response.actions)
 
 
-def test_async_orchestrator_emits_privacy_safe_understanding_trace(caplog) -> None:
-    class FakeProvider:
+def test_async_orchestrator_keeps_banking_intent_out_of_public_llm(caplog) -> None:
+    class MustNotBeCalledProvider:
         async def understand(self, message: str) -> ParsedMessage:
-            return ParsedMessage(
-                intent=AgentIntent.SEARCH_TRANSACTION,
-                slots=AgentSlots(period="за ноябрь"),
-            )
+            raise AssertionError("banking text must not be sent to the LLM")
 
     import logging
 
-    orchestrator = AgentOrchestrator(llm_provider=FakeProvider())
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
     with caplog.at_level(logging.DEBUG):
         response, _ = asyncio.run(
             orchestrator.plan_async(_input("Найди операции за ноябрь"))
         )
 
     assert response.status is AgentStatus.PROCESSING
-    assert "Understanding trace" in caplog.text
-    assert "Planning trace" in caplog.text
+    assert "kept local" in caplog.text
     assert "за ноябрь" not in caplog.text
 
 
@@ -280,3 +276,51 @@ def test_from_env_falls_back_to_deterministic_mode_without_groq(monkeypatch) -> 
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     orchestrator = AgentOrchestrator.from_env()
     assert orchestrator._llm_provider is None
+
+
+
+def test_async_orchestrator_keeps_banking_clarification_turn_local() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("banking clarification must not be sent to the LLM")
+
+    _, context = AgentOrchestrator().plan(_input("Покажи операции"))
+    assert context.pending_field == "period"
+
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, next_context = asyncio.run(
+        orchestrator.plan_async(_input("за ноябрь", context))
+    )
+
+    assert response.status is AgentStatus.PROCESSING
+    assert next_context.collected_slots.period == "за ноябрь"
+
+
+def test_async_orchestrator_keeps_formatted_iban_local_even_when_intent_is_unknown() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("IBAN must not be sent to the LLM")
+
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, _ = asyncio.run(
+        orchestrator.plan_async(
+            _input("Мой счёт: BY69 BPSB 3012 1159 4601 7933 0000")
+        )
+    )
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert response.intent is None
+
+
+def test_async_orchestrator_keeps_explicit_money_amount_local_when_intent_is_unknown() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("financial amount must not be sent to the LLM")
+
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, _ = asyncio.run(
+        orchestrator.plan_async(_input("Сумма 1250.50 BYN"))
+    )
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert response.intent is None
