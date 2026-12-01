@@ -26,8 +26,11 @@ class StrictModel(BaseModel):
 class AgentIntent(str, Enum):
     SEARCH_TRANSACTION = "search_transaction"
     PREPARE_REPEAT_PAYMENT = "prepare_repeat_payment"
+    PREPARE_NEW_PAYMENT = "prepare_new_payment"
     FINANCIAL_FORECAST = "financial_forecast"
     EXPLAIN_LAST_ACTION = "explain_last_action"
+    PAYMENT_SUBMISSION_REQUEST = "payment_submission_request"
+    UNSAFE_BANKING_REQUEST = "unsafe_banking_request"
     UNKNOWN = "unknown"
 
 
@@ -40,7 +43,7 @@ class AgentStatus(str, Enum):
 
 
 class ToolName(str, Enum):
-    """Allow-list of tools that the AI module may request.
+    """Allow-list of internal tools available to the orchestrator.
 
     Payment confirmation, signing and submission are intentionally absent.
     """
@@ -60,11 +63,13 @@ class AgentSlots(StrictModel):
     """Candidate values explicitly extracted from a user message."""
 
     counterparty: str | None = Field(default=None, min_length=1, max_length=160)
+    exclude_counterparty: str | None = Field(default=None, min_length=1, max_length=160)
     amount: Decimal | None = Field(default=None, gt=Decimal("0"))
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     period: str | None = Field(default=None, min_length=1, max_length=120)
     account: str | None = Field(default=None, min_length=1, max_length=160)
     purpose: str | None = Field(default=None, min_length=1, max_length=240)
+    latest_only: bool | None = None
 
 
 class AgentContext(StrictModel):
@@ -73,7 +78,15 @@ class AgentContext(StrictModel):
     active_intent: AgentIntent | None = None
     collected_slots: AgentSlots = Field(default_factory=AgentSlots)
     pending_question: str | None = Field(default=None, max_length=500)
-    pending_field: Literal["counterparty", "amount", "currency", "period", "account", "purpose"] | None = None
+    pending_field: Literal[
+        "counterparty",
+        "exclude_counterparty",
+        "amount",
+        "currency",
+        "period",
+        "account",
+        "purpose",
+    ] | None = None
     workflow_id: str | None = Field(default=None, max_length=128)
 
 
