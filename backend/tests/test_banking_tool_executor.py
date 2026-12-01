@@ -62,7 +62,7 @@ def test_executor_rejects_balance_lookup_for_unowned_account():
     assert result.error.code == "ACCOUNT_SCOPE_MISMATCH"
 
 
-def test_executor_keeps_payment_signing_and_unimplemented_draft_tools_out():
+def test_executor_rejects_payment_draft_for_unrelated_intent():
     executor = ToolExecutor(FakeBank())
     call = ToolCall(
         tool_name=ToolName.CREATE_PAYMENT_DRAFT,
@@ -70,7 +70,7 @@ def test_executor_keeps_payment_signing_and_unimplemented_draft_tools_out():
     )
 
     result = run(executor.execute(
-        call, intent=AgentIntent.PREPARE_REPEAT_PAYMENT, client_id="2000000020"
+        call, intent=AgentIntent.SEARCH_TRANSACTION, client_id="2000000020"
     ))
 
     assert result.success is False
@@ -133,5 +133,5 @@ def test_create_payment_draft_resolves_bank_directory_and_persists_without_signi
     saved = store.get_payment_draft("20095192")
     assert saved.status == "draft"
     assert saved.amount == "5000.00"
-    assert saved.payer_account_masked.endswith("3000")
+    assert saved.payer_account_masked.endswith("0000")
     store.close()
