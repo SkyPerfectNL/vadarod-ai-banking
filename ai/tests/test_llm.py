@@ -9,19 +9,17 @@ import httpx
 import pytest
 
 from vadarod_agent.llm import (
-    GeminiChatCompletionsConfig,
-    GeminiChatCompletionsProvider,
+    GroqResponsesConfig,
+    GroqResponsesProvider,
     LLMProviderError,
-    OpenAIResponsesConfig,
-    OpenAIResponsesProvider,
 )
 from vadarod_agent.models import AgentIntent, AgentSlots, ParsedMessage
 from vadarod_agent.parser import AgentParser
 
 
-def _provider(handler) -> OpenAIResponsesProvider:
-    return OpenAIResponsesProvider(
-        OpenAIResponsesConfig(
+def _provider(handler) -> GroqResponsesProvider:
+    return GroqResponsesProvider(
+        GroqResponsesConfig(
             api_key="test-key",
             model="openai/gpt-oss-20b",
             base_url="https://api.groq.com/openai/v1",
@@ -180,130 +178,13 @@ def test_model_cannot_override_ambiguous_generic_rubles() -> None:
 
 def test_groq_environment_configuration(monkeypatch) -> None:
     monkeypatch.setenv("GROQ_API_KEY", "groq-test-key")
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("OPENAI_MODEL", raising=False)
     monkeypatch.delenv("GROQ_BASE_URL", raising=False)
     monkeypatch.delenv("GROQ_MODEL", raising=False)
 
-    config = OpenAIResponsesConfig.from_env()
+    config = GroqResponsesConfig.from_env()
 
     assert config is not None
     assert config.api_key == "groq-test-key"
     assert config.model == "openai/gpt-oss-20b"
     assert config.base_url == "https://api.groq.com/openai/v1"
 
-
-def test_openai_environment_compatibility(monkeypatch) -> None:
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
-    monkeypatch.delenv("GROQ_BASE_URL", raising=False)
-    monkeypatch.delenv("GROQ_MODEL", raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("OPENAI_MODEL", raising=False)
-
-    config = OpenAIResponsesConfig.from_env()
-
-    assert config is not None
-    assert config.api_key == "openai-test-key"
-    assert config.base_url == "https://api.openai.com/v1"
-
-
-def test_missing_provider_key_disables_llm_provider(monkeypatch) -> None:
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-
-    assert OpenAIResponsesConfig.from_env() is None
-
-
-
-def _gemini_provider(handler) -> GeminiChatCompletionsProvider:
-    return GeminiChatCompletionsProvider(
-        GeminiChatCompletionsConfig(
-            api_key="gemini-test-key",
-            model="gemini-3.8-flash",
-            base_url="https://generativelanguage.googleapis.com/v1beta/openai",
-        ),
-        transport=httpx.MockTransport(handler),
-    )
-
-
-def test_gemini_provider_uses_chat_completions_and_structured_json() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.method == "POST"
-        assert request.url.path == "/v1beta/openai/chat/completions"
-        assert request.headers["Authorization"] == "Bearer gemini-test-key"
-        body = json.loads(request.content)
-        assert body["model"] == "gemini-3.8-flash"
-        assert body["response_format"]["type"] == "json_schema"
-        assert body["response_format"]["json_schema"]["strict"] is True
-
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "message": {
-                            "role": "assistant",
-                            "content": json.dumps(
-                                {
-                                    "intent": "search_transaction",
-                                    "slots": {
-                                        "counterparty": "ООО Альфа",
-                                        "amount": "1250.50",
-                                        "currency": "BYN",
-                                        "period": "за ноябрь",
-                                        "account": None,
-                                        "purpose": None,
-                                    },
-                                },
-                                ensure_ascii=False,
-                            ),
-                        },
-                        "finish_reason": "stop",
-                    }
-                ]
-            },
-        )
-
-    parsed = asyncio.run(
-        _gemini_provider(handler).understand("Найди платёж ООО Альфа за ноябрь")
-    )
-
-    assert parsed.intent is AgentIntent.SEARCH_TRANSACTION
-    assert parsed.slots.counterparty == "ООО Альфа"
-    assert parsed.slots.amount == Decimal("1250.50")
-    assert parsed.slots.currency == "BYN"
-
-
-def test_gemini_provider_maps_http_failures() -> None:
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(429, json={"error": {"message": "rate limited"}})
-
-    with pytest.raises(LLMProviderError, match="HTTP 429"):
-        asyncio.run(_gemini_provider(handler).understand("Привет"))
-
-
-def test_gemini_environment_configuration(monkeypatch) -> None:
-    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-key")
-    monkeypatch.delenv("GEMINI_BASE_URL", raising=False)
-    monkeypatch.delenv("GEMINI_MODEL", raising=False)
-
-    config = GeminiChatCompletionsConfig.from_env()
-
-    assert config is not None
-    assert config.api_key == "gemini-test-key"
-    assert config.model == "gemini-3.8-flash"
-    assert config.base_url == "https://generativelanguage.googleapis.com/v1beta/openai"
-
-
-def test_orchestrator_prefers_gemini_when_key_is_configured(monkeypatch) -> None:
-    from vadarod_agent import AgentOrchestrator
-
-    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-key")
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-
-    orchestrator = AgentOrchestrator.from_env()
-
-    assert isinstance(orchestrator._llm_provider, GeminiChatCompletionsProvider)
