@@ -183,8 +183,6 @@ class AgentOrchestrator:
                 return self._confirmation_response(payload, context, question)
 
         context = self._context_manager.update(payload.context, parsed, payload.message)
-        if confirmed_payment:
-            context = context.model_copy(update={"payment_confirmation_pending": True})
         intent = context.active_intent or AgentIntent.UNKNOWN
         slots = context.collected_slots
 
@@ -276,7 +274,7 @@ class AgentOrchestrator:
                     "Для документа PAYDOCBY доступна только валюта BYN. Укажите BYN или отмените подготовку.",
                     "currency",
                 )
-            if not context.payment_confirmation_pending:
+            if not confirmed_payment:
                 account_display = (
                     f"{slots.account[:4]}…{slots.account[-4:]}"
                     if len(slots.account) > 10 else "••••"
