@@ -268,3 +268,15 @@ def test_repeat_last_payment_searches_latest_document_without_counterparty() -> 
     assert call is not None
     assert call.tool_name is ToolName.SEARCH_DOCUMENTS
     assert call.arguments["filters"]["latest_only"] is True
+
+def test_from_env_uses_groq_provider_when_configured(monkeypatch) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", "synthetic-test-key")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    orchestrator = AgentOrchestrator.from_env()
+    assert orchestrator._llm_provider is not None
+
+
+def test_from_env_falls_back_to_deterministic_mode_without_groq(monkeypatch) -> None:
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    orchestrator = AgentOrchestrator.from_env()
+    assert orchestrator._llm_provider is None
