@@ -142,9 +142,11 @@ class AgentOrchestrator:
         payload: AgentInput,
         parsed: ParsedMessage,
     ) -> tuple[AgentResponse, AgentContext]:
+        confirmed_payment = False
         if payload.context and payload.context.payment_confirmation_pending:
             answer = payload.message.strip().casefold().replace("ё", "е")
             if answer in {"да", "подтверждаю", "подтвердить", "создавай", "создать", "yes"}:
+                confirmed_payment = True
                 parsed = ParsedMessage(
                     intent=AgentIntent.PREPARE_NEW_PAYMENT,
                     slots=payload.context.collected_slots,
@@ -166,6 +168,8 @@ class AgentOrchestrator:
                 return self._confirmation_response(payload, context, question)
 
         context = self._context_manager.update(payload.context, parsed, payload.message)
+        if confirmed_payment:
+            context = context.model_copy(update={"payment_confirmation_pending": True})
         intent = context.active_intent or AgentIntent.UNKNOWN
         slots = context.collected_slots
 
