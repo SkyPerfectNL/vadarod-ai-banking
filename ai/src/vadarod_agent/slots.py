@@ -24,6 +24,11 @@ _CURRENCY_ALIASES = {
     "usd": "USD",
     "$": "USD",
 }
+_CURRENCY_PATTERN = re.compile(
+    r"(?<![A-Z])(?P<currency>BYN|EUR|USD|€|\$|евро|доллар\w*|"
+    r"белорусск\w*\s+руб\w*)(?![A-Z])",
+    re.IGNORECASE,
+)
 _MONTH_PATTERN = (
     r"(?:январ[ьяе]|феврал[ьяе]|март[ае]|апрел[ьяе]|ма[йяе]|"
     r"июн[ьяе]|июл[ьяе]|август[ае]|сентябр[ьяе]|октябр[ьяе]|"
@@ -105,6 +110,16 @@ class SlotExtractor:
                 currency = "BYN"
             # Generic "рубли" is intentionally not mapped: BYN and RUB differ.
 
+        currency_match = _CURRENCY_PATTERN.search(message)
+        if currency is None and currency_match:
+            raw_currency = currency_match.group("currency").casefold()
+            currency = _CURRENCY_ALIASES.get(raw_currency)
+            if currency is None and raw_currency.startswith("белорусск"):
+                currency = "BYN"
+            elif currency is None and raw_currency.startswith("доллар"):
+                currency = "USD"
+
+        normalized_message = message.casefold().replace("ё", "е")
         period = self._extract_first(message, _PERIOD_PATTERNS)
         excluded_match = _EXCLUDED_COUNTERPARTY_PATTERN.search(message)
         counterparty_match = _COUNTERPARTY_PATTERN.search(message)
@@ -131,7 +146,7 @@ class SlotExtractor:
             period=period,
             account=account_match.group(0).strip() if account_match else None,
             purpose=purpose_match.group("purpose").strip() if purpose_match else None,
-            latest_only=True if _LATEST_PATTERN.search(message) else None,
+            latest_only=True if _LATEST_PATTERN.search(normalized_message) else None,
         )
 
     @staticmethod
