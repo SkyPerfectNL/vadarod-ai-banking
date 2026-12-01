@@ -14,7 +14,8 @@ from app.core.request_id import RequestIdMiddleware, get_request_id
 from vadarod_agent import AgentContext, AgentInput, AgentOrchestrator
 from vadarod_agent.models import AgentStatus
 
-from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter\nfrom app.banking.http_adapter import BankingMockHttpAdapter
+from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter
+from app.banking.http_adapter import BankingMockHttpAdapter
 from app.core.identity import get_authenticated_client_id, require_resource_owner
 from app.storage.sqlite import (
     PaymentExpired,
