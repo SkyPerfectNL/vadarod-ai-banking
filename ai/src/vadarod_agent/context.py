@@ -84,6 +84,9 @@ class AgentContextManager:
             pending_question=None if resolved else previous.pending_question,
             pending_field=None if resolved else pending_field,
             workflow_id=previous.workflow_id,
+            forecast_account_reference=previous.forecast_account_reference,
+            forecast_balance=previous.forecast_balance,
+            forecast_currency=previous.forecast_currency,
         )
 
     @staticmethod
@@ -122,6 +125,11 @@ class AgentContextManager:
             return answer if _PERIOD_ANSWER.fullmatch(normalized) else None
 
         if field_name == "account":
+            compact = re.sub(r"[\s-]", "", answer).upper()
+            if re.fullmatch(r"BY\d{2}[A-Z]{4}\d{20}", compact):
+                return compact
+            if re.fullmatch(r"\d{4}", compact):
+                return compact
             if re.fullmatch(r"(?:основн\w*|текущ\w*|зарплатн\w*|сберегательн\w*)\s+сч[её]т", answer, re.IGNORECASE):
                 return answer
             return None
