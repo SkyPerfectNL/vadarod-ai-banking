@@ -143,6 +143,21 @@ class AgentOrchestrator:
         parsed: ParsedMessage,
     ) -> tuple[AgentResponse, AgentContext]:
         confirmed_payment = False
+        if (
+            payload.context
+            and payload.context.payment_confirmation_pending
+            and parsed.intent is not AgentIntent.UNKNOWN
+        ):
+            # A clearly new request supersedes the pending draft confirmation.
+            # Never let an old "yes" gate hijack a different banking intent.
+            payload = payload.model_copy(
+                update={
+                    "context": payload.context.model_copy(
+                        update={"payment_confirmation_pending": False, "pending_question": None}
+                    )
+                }
+            )
+
         if payload.context and payload.context.payment_confirmation_pending:
             answer = payload.message.strip().casefold().replace("ё", "е")
             if answer in {"да", "подтверждаю", "подтвердить", "создавай", "создать", "yes"}:
