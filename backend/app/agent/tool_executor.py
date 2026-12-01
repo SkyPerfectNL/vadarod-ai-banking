@@ -151,7 +151,7 @@ class ToolExecutor:
         """Resolve bank-owned data, then create and fill a draft. Never sign it."""
         if not session_id or self._store is None:
             raise ValueError("Payment draft persistence is not configured.")
-        required = {"account_id", "counterparty_id", "amount", "currency", "purpose"}
+        required = {"account_id", "counterparty", "amount", "currency", "purpose"}
         if set(payment) != required:
             raise ValueError("Payment fields do not match the strict draft contract.")
         if str(payment["currency"]).upper() != "BYN":
@@ -180,7 +180,7 @@ class ToolExecutor:
         if account_id not in profile.get("accounts", []):
             raise ValueError("Счёт списания не принадлежит текущему клиенту.")
         counterparties = await self._banking.search_counterparties(client_id, "")
-        matches = [item for item in counterparties if str(item.get("counterparty_id")) == str(payment["counterparty_id"])]
+        matches = [item for item in counterparties if str(item.get("name", "")).casefold() == str(payment["counterparty"]).strip().casefold()]
         if len(matches) != 1:
             raise ValueError("Контрагент не найден однозначно в банковском справочнике.")
         cp = matches[0]
