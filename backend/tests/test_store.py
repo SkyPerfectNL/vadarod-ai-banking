@@ -80,6 +80,48 @@ def test_session_and_workflow_state_are_persisted(store):
     assert store.get_session("sess_1")["client_id"] == "client_1"
 
 
+def test_session_context_can_be_updated_and_reloaded(tmp_path):
+    database = tmp_path / "context.db"
+    first_store = SQLiteStore(database)
+    try:
+        first_store.create_session("sess_context", "client_1")
+        context = {
+            "active_intent": "search_transaction",
+            "collected_slots": {"counterparty": "Синтетическое ООО Альфа"},
+            "pending_field": "period",
+            "pending_question": "За какой период искать?",
+        }
+        updated = first_store.update_session_context("sess_context", context)
+
+        assert updated["context"] == context
+        assert updated["updated_at"]
+    finally:
+        first_store.close()
+
+    second_store = SQLiteStore(database)
+    try:
+        reloaded = second_store.get_session("sess_context")
+        assert reloaded["context"] == context
+    finally:
+        second_store.close()
+
+
+def test_session_context_update_requires_existing_session(store):
+    with pytest.raises(StoreNotFound):
+        store.update_session_context("missing_session", {"active_intent": "unknown"})
+
+
+def test_invalid_session_context_does_not_overwrite_saved_context(store):
+    create_session(store)
+    initial = {"active_intent": "unknown"}
+    store.update_session_context("sess_1", initial)
+
+    with pytest.raises(ValueError):
+        store.update_session_context("sess_1", {"not_json": object()})
+
+    assert store.get_session("sess_1")["context"] == initial
+
+
 def test_workflow_requires_existing_session(store):
     with pytest.raises(StoreNotFound):
         store.create_workflow(

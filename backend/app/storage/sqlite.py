@@ -294,6 +294,47 @@ class SQLiteStore:
             "updated_at": row["updated_at"],
         }
 
+    def update_session_context(
+        self,
+        session_id: str,
+        context: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Replace a session's validated, JSON-compatible agent context snapshot.
+
+        The caller owns schema validation (AgentContext in the AI package).
+        This store method only handles durable JSON persistence.
+        """
+        if not isinstance(context, Mapping):
+            raise ValueError("Session context must be a mapping.")
+
+        if not all(isinstance(key, str) for key in context):
+            raise ValueError("Session context keys must be strings.")
+
+        try:
+            context_json = json.dumps(
+                dict(context),
+                ensure_ascii=False,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Session context must contain JSON-compatible values.") from exc
+
+        now = utc_now()
+        with self._transaction() as connection:
+            result = connection.execute(
+                """
+                UPDATE sessions
+                SET context_json = ?, updated_at = ?
+                WHERE session_id = ?
+                """,
+                (context_json, now, session_id),
+            )
+            if result.rowcount != 1:
+                raise StoreNotFound("Session not found.")
+
+        return self.get_session(session_id)
+
     def create_workflow(
         self,
         *,
