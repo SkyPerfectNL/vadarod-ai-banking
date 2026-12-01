@@ -6,6 +6,7 @@ Run from this directory:
 
     python -m venv .venv
     source .venv/bin/activate
+    pip install -e "../ai"
     pip install -e ".[dev]"
     uvicorn app.main:app --reload --port 8000
 
@@ -19,15 +20,18 @@ not be committed.
 
 - `GET /api/v1/health` — backend and integration readiness.
 - `POST /api/v1/chat/sessions` — create a persisted session.
-- `POST /api/v1/chat/messages` — persist a safe message-received audit event; AI and bank execution are not yet wired.
+- `POST /api/v1/chat/messages` — call the AI Orchestrator, persist its context, and execute Backend-allow-listed tools.
 - `GET /api/v1/payments/{payment_id}` — read a stored draft with masked account details.
 - `POST /api/v1/payments/{payment_id}/reject` — persist user rejection of an existing draft.
 - `GET /api/v1/activity?session_id=...` — read structured audit events.
 - `POST /api/v1/payments/{payment_id}/confirm` — deliberately disabled (501) until the official sign/send contract and full human-confirmation workflow are integrated.
 
 All API errors use the common error envelope and responses carry an `X-Request-ID`
-correlation header. The chat route returns an honest unavailable response; it does not
-pretend that an AI or bank operation ran.
+correlation header. The AI Orchestrator uses the configured provider when available and falls back
+to deterministic local parsing. The Backend executor currently supports only
+document search and account listing. The default banking adapter fails closed
+until the organiser's exact API contract is verified; tests inject synthetic
+fixtures and never represent them as live bank data.
 
 ## Persistence and payment safety
 
