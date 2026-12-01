@@ -6,7 +6,12 @@ orchestrator chooses an allow-listed tool; Backend remains the policy boundary.
 from __future__ import annotations
 
 from .context import AgentContextManager
-from .llm import LLMProvider, LLMProviderError, OpenAIResponsesProvider
+from .llm import (
+    GeminiChatCompletionsProvider,
+    LLMProvider,
+    LLMProviderError,
+    OpenAIResponsesProvider,
+)
 from .models import (
     AgentAction,
     AgentContext,
@@ -38,7 +43,10 @@ class AgentOrchestrator:
 
     @classmethod
     def from_env(cls) -> "AgentOrchestrator":
-        """Build an orchestrator using OPENAI_API_KEY when it is configured."""
+        """Prefer Gemini when configured; retain Groq/OpenAI as fallbacks."""
+        gemini_provider = GeminiChatCompletionsProvider.from_env()
+        if gemini_provider is not None:
+            return cls(llm_provider=gemini_provider)
         return cls(llm_provider=OpenAIResponsesProvider.from_env())
 
     def plan(self, payload: AgentInput) -> tuple[AgentResponse, AgentContext]:
