@@ -132,12 +132,64 @@ class BankingMockHttpAdapter:
     async def search_documents(
         self, client_id: str, filters: dict[str, Any] | None = None
     ) -> list[dict[str, Any]]:
+        from decimal import Decimal, InvalidOperation
+
+        filters = filters or {}
         allowed = {"docType", "statusId", "dateFrom", "dateTo", "isFavorite", "limit", "offset"}
-        params = {k: v for k, v in (filters or {}).items() if k in allowed and v is not None}
+        params = {k: v for k, v in filters.items() if k in allowed and v is not None}
+        period = filters.get("period")
+        if period:
+            # The organiser API accepts ISO dates, not natural-language periods.
+            # Do not silently drop a semantic filter and return unrelated records.
+            if isinstance(period, dict) and set(period) <= {"dateFrom", "dateTo"}:
+                params.update({k: v for k, v in period.items() if v is not None})
+            else:
+                raise BankingApiError(
+                    422, "UNSUPPORTED_PERIOD_FILTER",
+                    "Для поиска по периоду передайте dateFrom/dateTo в формате YYYY-MM-DD."
+                )
         result = await self._request(
             "GET", f"/api/v1/clients/{int(client_id)}/documents", params=params
         )
-        return result if isinstance(result, list) else []
+        documents = result if isinstance(result, list) else []
+
+        def attributes(document: dict[str, Any]) -> dict[str, Any]:
+            return {
+                item.get("enumName"): item.get("value")
+                for item in document.get("attributes", [])
+                if isinstance(item, dict) and item.get("enumName")
+            }
+
+        filtered = []
+        for document in documents:
+            attrs = attributes(document)
+            if filters.get("counterparty") and str(filters["counterparty"]).casefold() not in str(attrs.get("COMMON_COLUMNS_CONTRAGENT", "")).casefold():
+                continue
+            if filters.get("exclude_counterparty") and str(filters["exclude_counterparty"]).casefold() in str(attrs.get("COMMON_COLUMNS_CONTRAGENT", "")).casefold():
+                continue
+            if filters.get("purpose") and str(filters["purpose"]).casefold() not in str(attrs.get("PAYMENT_PURPOSE", "")).casefold():
+                continue
+            if filters.get("account") and str(filters["account"]) not in str(attrs.get("COMMON_COLUMNS_CUSTOMER_ACCOUNT", "")):
+                continue
+            if filters.get("currency") and str(filters["currency"]).casefold() not in str(attrs.get("COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE", "")).casefold():
+                # The API document uses numeric ISO currency codes. Alpha codes are
+                # not guessed here; account-balance lookup is the authoritative mapper.
+                continue
+            if filters.get("amount") is not None:
+                try:
+                    if Decimal(str(attrs.get("COMMON_COLUMNS_AMOUNT", "NaN"))) != Decimal(str(filters["amount"])):
+                        continue
+                except (InvalidOperation, ValueError):
+                    continue
+            filtered.append(document)
+
+        if filters.get("latest_only"):
+            filtered.sort(
+                key=lambda item: str(attributes(item).get("COMMON_COLUMNS_DATE_RECEIVED") or attributes(item).get("COMMON_COLUMNS_DOC_DATE") or ""),
+                reverse=True,
+            )
+            filtered = filtered[:1]
+        return filtered
 
     async def get_document(self, client_id: str, document_id: str) -> dict[str, Any]:
         documents = await self.search_documents(client_id, {"limit": 100, "offset": 0})
