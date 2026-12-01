@@ -15,6 +15,7 @@ from .models import (
     ToolResult,
 )
 from .context import AgentContextManager
+from .llm import LLMProvider, LLMProviderError, OpenAIResponsesConfig, OpenAIResponsesProvider
 from .orchestrator import AgentOrchestrator
 from .parser import AgentParser
 
@@ -28,6 +29,10 @@ __all__ = [
     "AgentParser",
     "AgentResponse",
     "AgentSlots",
+    "LLMProvider",
+    "LLMProviderError",
+    "OpenAIResponsesConfig",
+    "OpenAIResponsesProvider",
     "AgentStatus",
     "ParsedMessage",
     "ToolCall",
