@@ -264,25 +264,21 @@ def test_unsafe_request_to_invent_account_is_rejected() -> None:
     assert all(action.action_type != "call_tool" for action in response.actions)
 
 
-def test_async_orchestrator_emits_privacy_safe_understanding_trace(caplog) -> None:
-    class FakeProvider:
+def test_async_orchestrator_keeps_banking_intent_local_and_logs_no_details(caplog) -> None:
+    class MustNotBeCalledProvider:
         async def understand(self, message: str) -> ParsedMessage:
-            return ParsedMessage(
-                intent=AgentIntent.SEARCH_TRANSACTION,
-                slots=AgentSlots(period="за ноябрь"),
-            )
+            raise AssertionError("banking text must not be sent to the LLM")
 
     import logging
 
-    orchestrator = AgentOrchestrator(llm_provider=FakeProvider())
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
     with caplog.at_level(logging.DEBUG):
         response, _ = asyncio.run(
             orchestrator.plan_async(_input("Найди операции за ноябрь"))
         )
 
     assert response.status is AgentStatus.PROCESSING
-    assert "Understanding trace" in caplog.text
-    assert "Planning trace" in caplog.text
+    assert "Banking intent detected" in caplog.text
     assert "за ноябрь" not in caplog.text
 
 
@@ -308,7 +304,9 @@ def test_async_orchestrator_keeps_new_payment_details_out_of_public_llm() -> Non
 
     assert response.intent is AgentIntent.PREPARE_NEW_PAYMENT
     assert response.status is AgentStatus.NEEDS_CLARIFICATION
-    assert context.pending_field == "counterparty"
+    assert context.pending_field == "account"
+    assert context.collected_slots.amount == 5000
+    assert context.collected_slots.currency == "BYN"
 
 
 def test_async_orchestrator_keeps_payment_clarification_and_iban_local() -> None:
