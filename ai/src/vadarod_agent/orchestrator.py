@@ -5,6 +5,8 @@ orchestrator chooses an allow-listed tool; Backend remains the policy boundary.
 """
 from __future__ import annotations
 
+import logging
+
 from .context import AgentContextManager
 from .llm import (
     GroqResponsesProvider,
@@ -23,6 +25,9 @@ from .models import (
 )
 from .parser import AgentParser
 from .tool_registry import ToolRegistry
+
+
+logger = logging.getLogger(__name__)
 
 
 class AgentOrchestrator:
@@ -50,17 +55,52 @@ class AgentOrchestrator:
         return self._plan_parsed(payload, self._parser.parse(payload))
 
     async def plan_async(self, payload: AgentInput) -> tuple[AgentResponse, AgentContext]:
-        """Use the configured LLM, falling back to deterministic parsing on failure."""
+        """Use the configured LLM, log privacy-safe diagnostics, and fall back on failure."""
         if self._llm_provider is None:
+            logger.debug("LLM provider not configured; using deterministic parser")
             return self.plan(payload)
 
+        deterministic = self._parser.parse(payload)
         try:
             model_result = await self._llm_provider.understand(payload.message)
             parsed = self._parser.merge_model_output(model_result, payload.message)
-        except LLMProviderError:
-            parsed = self._parser.parse(payload)
+            logger.debug(
+                "Understanding trace request_id=%s llm_intent=%s rule_intent=%s "
+                "merged_intent=%s llm_slots=%s rule_slots=%s merged_slots=%s",
+                payload.request_id,
+                model_result.intent.value,
+                deterministic.intent.value,
+                parsed.intent.value,
+                sorted(
+                    key for key, value in model_result.slots.model_dump().items()
+                    if value is not None
+                ),
+                sorted(
+                    key for key, value in deterministic.slots.model_dump().items()
+                    if value is not None
+                ),
+                sorted(
+                    key for key, value in parsed.slots.model_dump().items()
+                    if value is not None
+                ),
+            )
+        except LLMProviderError as exc:
+            logger.warning(
+                "LLM understanding failed request_id=%s error=%s; using deterministic fallback",
+                payload.request_id,
+                str(exc),
+            )
+            parsed = deterministic
 
-        return self._plan_parsed(payload, parsed)
+        response, context = self._plan_parsed(payload, parsed)
+        logger.debug(
+            "Planning trace request_id=%s intent=%s status=%s action_types=%s",
+            payload.request_id,
+            response.intent.value if response.intent else None,
+            response.status.value,
+            [action.action_type for action in response.actions],
+        )
+        return response, context
 
     def _plan_parsed(
         self,
@@ -81,13 +121,19 @@ class AgentOrchestrator:
             )
 
         if intent is AgentIntent.SEARCH_TRANSACTION:
-            if not (slots.counterparty or slots.period or slots.amount is not None):
+            if not (
+                slots.counterparty
+                or slots.exclude_counterparty
+                or slots.period
+                or slots.amount is not None
+                or slots.latest_only
+            ):
                 return self._clarification(
                     payload,
                     context,
                     intent,
-                    "За какой период искать операции?",
-                    "period",
+                    "Уточните, какие операции найти: укажите контрагента, период или сумму.",
+                    None,
                 )
             if slots.amount is not None and slots.currency is None:
                 return self._clarification(
@@ -113,7 +159,7 @@ class AgentOrchestrator:
             )
 
         if intent is AgentIntent.PREPARE_REPEAT_PAYMENT:
-            if not slots.counterparty:
+            if not slots.counterparty and not slots.latest_only:
                 return self._clarification(
                     payload,
                     context,
@@ -134,6 +180,33 @@ class AgentOrchestrator:
                     "filters": filters,
                 },
                 "Ищу исходный платёж. Сам платёж пока не создаётся и не отправляется.",
+            )
+
+        if intent is AgentIntent.PREPARE_NEW_PAYMENT:
+            return self._reply(
+                payload,
+                context,
+                intent,
+                AgentStatus.FAILED,
+                "Я распознал запрос на новый платёж, но создание новых платёжных черновиков ещё не подключено. Могу помочь найти предыдущую операцию или подготовить повтор существующего платежа.",
+            )
+
+        if intent is AgentIntent.PAYMENT_SUBMISSION_REQUEST:
+            return self._reply(
+                payload,
+                context,
+                intent,
+                AgentStatus.FAILED,
+                "Я не могу подписывать, подтверждать или отправлять платёж по текстовой команде. Такие действия должны выполняться отдельно через защищённый интерфейс с явным подтверждением пользователя.",
+            )
+
+        if intent is AgentIntent.UNSAFE_BANKING_REQUEST:
+            return self._reply(
+                payload,
+                context,
+                intent,
+                AgentStatus.FAILED,
+                "Я не буду придумывать банковские реквизиты, подписи или коды. Для платёжных операций используются только проверенные данные из банковской системы.",
             )
 
         if intent is AgentIntent.FINANCIAL_FORECAST:
