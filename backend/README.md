@@ -28,10 +28,19 @@ not be committed.
 
 All API errors use the common error envelope and responses carry an `X-Request-ID`
 correlation header. The AI Orchestrator uses the configured provider when available and falls back
-to deterministic local parsing. The Backend executor currently supports only
-document search and account listing. The default banking adapter fails closed
-until the organiser's exact API contract is verified; tests inject synthetic
-fixtures and never represent them as live bank data.
+to deterministic local parsing. The Backend executor supports the read-only organiser operations registered in
+the AI ToolRegistry: client profile, account list/balance, counterparty search,
+document search and document/status lookup. Configure `BANKING_API_BASE_URL`
+and `BANKING_API_TOKEN` to enable the HTTP adapter. Without both settings the
+adapter fails closed. The exact endpoint and payload mapping is documented in
+`API_MOCK_MAPPING.md`.
+
+Payment creation/fill methods are present in the adapter port, but they are not
+yet exposed as an AI tool. The organiser specification's example values for
+payment type, urgency, charges type and creator identity are not universal
+defaults; the app must obtain those from an authorized user/role mapping and
+validated form fields before enabling draft creation. Signing/submission is
+not implemented and remains outside the AI allow-list.
 
 ## Persistence and payment safety
 
