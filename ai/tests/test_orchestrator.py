@@ -295,3 +295,45 @@ def test_repeat_last_payment_searches_latest_document_without_counterparty() -> 
     assert call is not None
     assert call.tool_name is ToolName.SEARCH_DOCUMENTS
     assert call.arguments["filters"]["latest_only"] is True
+
+def test_async_orchestrator_keeps_new_payment_details_out_of_public_llm() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("banking text must not be sent to the LLM")
+
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, context = asyncio.run(
+        orchestrator.plan_async(_input("Подготовь платёж поставщику на 5000 BYN"))
+    )
+
+    assert response.intent is AgentIntent.PREPARE_NEW_PAYMENT
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "counterparty"
+
+
+def test_async_orchestrator_keeps_payment_clarification_and_iban_local() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("payment clarification must not be sent to the LLM")
+
+    context = AgentContext(
+        active_intent=AgentIntent.PREPARE_NEW_PAYMENT,
+        collected_slots=AgentSlots(
+            counterparty="ООО АСТРА",
+            amount="5000",
+            currency="BYN",
+        ),
+        pending_field="account",
+        pending_question="Укажите IBAN.",
+    )
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, next_context = asyncio.run(
+        orchestrator.plan_async(
+            _input("BY69BPSB30121159460179330000", context)
+        )
+    )
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert next_context.collected_slots.account == "BY69BPSB30121159460179330000"
+    assert next_context.pending_field == "purpose"
+
