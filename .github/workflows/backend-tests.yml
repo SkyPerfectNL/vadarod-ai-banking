@@ -4,13 +4,15 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      - "ai/**"
       - ".github/workflows/backend-tests.yml"
   push:
     branches:
       - main
-      - feat/backend-mock-adapter
+      - feat/integrate-ai-backend
     paths:
       - "backend/**"
+      - "ai/**"
       - ".github/workflows/backend-tests.yml"
 
 jobs:
@@ -28,6 +30,8 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: backend/pyproject.toml
+      - name: Install AI package
+        run: python -m pip install -e ../ai
       - name: Install backend
         run: python -m pip install -e ".[dev]"
       - name: Run tests
