@@ -222,6 +222,26 @@ def test_stale_fingerprint_cannot_claim_submission(store):
         )
 
 
+def test_payment_cannot_be_edited_or_rejected_after_submission_claim(store):
+    draft = create_draft(store)
+    reviewed = store.mark_pending_confirmation(draft.payment_id)
+    store.claim_payment_submission(
+        draft.payment_id,
+        review_fingerprint=reviewed.review_fingerprint,
+        idempotency_key="idem_1",
+        request_id="req_confirm",
+    )
+
+    with pytest.raises(StoreConflict):
+        store.update_payment_draft(draft.payment_id, amount="999.00")
+    with pytest.raises(StoreConflict):
+        store.reject_payment(draft.payment_id)
+
+    saved = store.get_payment_draft(draft.payment_id)
+    assert saved.status == "pending_confirmation"
+    assert saved.submission_started_at is not None
+
+
 def test_expired_payment_is_marked_and_cannot_be_submitted(store):
     draft = create_draft(store)
     past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
