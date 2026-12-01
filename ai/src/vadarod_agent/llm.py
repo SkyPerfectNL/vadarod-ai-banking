@@ -341,8 +341,11 @@ class GeminiChatCompletionsProvider:
                 response.raise_for_status()
                 payload = response.json()
         except httpx.HTTPStatusError as exc:
+            # Google returns a useful INVALID_ARGUMENT message in the response
+            # body. Preserve a bounded, credential-safe excerpt for debugging.
+            details = exc.response.text[:1200].replace("\\n", " ").strip()
             raise LLMProviderError(
-                f"Gemini API returned HTTP {exc.response.status_code}"
+                f"Gemini API returned HTTP {exc.response.status_code}: {details}"
             ) from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise LLMProviderError("Gemini API request failed") from exc
