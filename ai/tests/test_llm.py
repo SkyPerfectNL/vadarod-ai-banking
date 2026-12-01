@@ -142,3 +142,34 @@ def test_llm_can_fill_semantic_slots_when_local_parser_cannot() -> None:
 
     assert merged.slots.counterparty == "ООО Альфа"
     assert merged.slots.period == "в прошлом квартале"
+
+
+
+def test_model_can_extract_bare_amount_but_not_guess_currency() -> None:
+    model_result = ParsedMessage(
+        intent=AgentIntent.SEARCH_TRANSACTION,
+        slots=AgentSlots(amount=Decimal("500")),
+    )
+
+    merged = AgentParser().merge_model_output(
+        model_result,
+        "Найди перевод на 500",
+    )
+
+    assert merged.slots.amount == Decimal("500")
+    assert merged.slots.currency is None
+
+
+def test_model_cannot_override_ambiguous_generic_rubles() -> None:
+    model_result = ParsedMessage(
+        intent=AgentIntent.SEARCH_TRANSACTION,
+        slots=AgentSlots(amount=Decimal("500"), currency="RUB"),
+    )
+
+    merged = AgentParser().merge_model_output(
+        model_result,
+        "Найди перевод на 500 рублей",
+    )
+
+    assert merged.slots.amount == Decimal("500")
+    assert merged.slots.currency is None
