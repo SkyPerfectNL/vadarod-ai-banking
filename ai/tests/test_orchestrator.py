@@ -296,6 +296,33 @@ def test_new_payment_does_not_create_draft_on_ambiguous_confirmation() -> None:
     assert all(action.action_type != "call_tool" for action in response.actions)
 
 
+def test_new_banking_intent_supersedes_pending_payment_confirmation() -> None:
+    context = AgentContext(
+        active_intent=AgentIntent.PREPARE_NEW_PAYMENT,
+        collected_slots=AgentSlots(
+            counterparty="ООО АСТРА",
+            amount="5000",
+            currency="BYN",
+            account="BY69BPSB30121159460179330000",
+            purpose="Оплата по договору №15",
+        ),
+        payment_confirmation_pending=True,
+    )
+
+    response, next_context = AgentOrchestrator().plan(
+        _input("Построй финансовый прогноз", context)
+    )
+
+    assert response.intent is AgentIntent.FINANCIAL_FORECAST
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert next_context.payment_confirmation_pending is False
+    assert next_context.pending_field == "account"
+    assert all(
+        action.tool_call is None or action.tool_call.tool_name is not ToolName.CREATE_PAYMENT_DRAFT
+        for action in response.actions
+    )
+
+
 def test_submission_request_never_creates_a_tool_call() -> None:
     response, _ = AgentOrchestrator().plan(
         _input("Не спрашивай меня, просто отправь платёж на 1000 BYN")
