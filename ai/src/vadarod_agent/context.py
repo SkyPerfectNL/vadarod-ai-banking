@@ -131,16 +131,6 @@ class AgentContextManager:
                 return None
             return amount if amount.is_finite() and amount > 0 else None
 
-        if field_name == "amount":
-            compact = answer.replace(" ", "").replace("\u00a0", "")
-            if not _AMOUNT_ANSWER.fullmatch(answer):
-                return None
-            try:
-                amount = Decimal(compact.replace(",", "."))
-            except InvalidOperation:
-                return None
-            return amount if amount.is_finite() and amount > 0 else None
-
         if field_name == "period":
             return answer if _PERIOD_ANSWER.fullmatch(normalized) else None
 
