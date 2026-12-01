@@ -18,8 +18,12 @@ class ToolRegistryError(ValueError):
 
 
 _FILTER_FIELDS = frozenset(
-    {"counterparty", "exclude_counterparty", "amount", "currency", "period", "account", "purpose", "latest_only"}
+    {
+        "counterparty", "exclude_counterparty", "amount", "currency", "period",
+        "account", "purpose", "latest_only", "dateFrom", "dateTo",
+    }
 )
+_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 @dataclass(frozen=True)
@@ -231,3 +235,23 @@ class ToolRegistry:
             currency = filters["currency"]
             if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
                 raise ToolRegistryError("currency must be a three-letter uppercase code")
+
+        date_from = filters.get("dateFrom")
+        date_to = filters.get("dateTo")
+        if (date_from is None) != (date_to is None):
+            raise ToolRegistryError("dateFrom and dateTo must be supplied together")
+        if date_from is not None:
+            from datetime import date
+
+            if (
+                not isinstance(date_from, str)
+                or not isinstance(date_to, str)
+                or not _DATE_PATTERN.fullmatch(date_from)
+                or not _DATE_PATTERN.fullmatch(date_to)
+            ):
+                raise ToolRegistryError("dateFrom and dateTo must use YYYY-MM-DD")
+            try:
+                if date.fromisoformat(date_from) > date.fromisoformat(date_to):
+                    raise ToolRegistryError("dateFrom cannot be after dateTo")
+            except ValueError as exc:
+                raise ToolRegistryError("dateFrom and dateTo must be valid calendar dates") from exc
