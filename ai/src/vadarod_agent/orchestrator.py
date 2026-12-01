@@ -89,9 +89,12 @@ def _period_date_range(period: str, today: date | None = None) -> tuple[str, str
     )
     if month_match:
         month_word = month_match.group("month")
-        month = next(
-            number for stem, number in _RUSSIAN_MONTHS.items()
-            if month_word.startswith(stem)
+        month = (
+            5 if month_word.startswith("ма")
+            else next(
+                number for stem, number in _RUSSIAN_MONTHS.items()
+                if month_word.startswith(stem)
+            )
         )
         year = int(month_match.group("year")) if month_match.group("year") else current.year
         try:
@@ -579,6 +582,11 @@ class AgentOrchestrator:
             for item in accounts
             if account_suffix(item) is not None
         ]
+        if len(valid_accounts) == len(accounts) and len({suffix for _, suffix in valid_accounts}) != len(valid_accounts):
+            return self._reply(
+                payload, context, AgentIntent.FINANCIAL_FORECAST, AgentStatus.FAILED,
+                "Последние четыре цифры не позволяют однозначно различить счета. Backend должен вернуть безопасные уникальные идентификаторы счетов.",
+            )
         if len(valid_accounts) != len(accounts):
             return self._reply(
                 payload, context, AgentIntent.FINANCIAL_FORECAST, AgentStatus.FAILED,
