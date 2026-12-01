@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 
 type Page = "overview" | "workspace" | "transactions" | "payments" | "insights";
-type IconName = "grid" | "sparkles" | "arrow-left-right" | "credit-card" | "chart" | "search" | "bell" | "chevron-down" | "arrow-up-right" | "arrow-down-left" | "wallet" | "calendar" | "filter" | "plus" | "send" | "paperclip" | "clock" | "check" | "x" | "more" | "download" | "external" | "shield" | "message" | "file" | "trend" | "menu";
+type IconName = "grid" | "sparkles" | "arrow-left-right" | "credit-card" | "chart" | "search" | "bell" | "chevron-down" | "arrow-up-right" | "arrow-down-left" | "wallet" | "calendar" | "filter" | "plus" | "send" | "paperclip" | "clock" | "check" | "x" | "more" | "download" | "external" | "shield" | "message" | "file" | "trend" | "menu" | "info";
 
 const iconPaths: Record<IconName, React.ReactNode> = {
   grid: <><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></>,
@@ -30,7 +30,8 @@ const iconPaths: Record<IconName, React.ReactNode> = {
   message: <><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/></>,
   file: <><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8m-8 4h8"/></>,
   trend: <><path d="m3 17 6-6 4 4 8-9"/><path d="M15 6h6v6"/></>,
-  menu: <><path d="M4 6h16M4 12h16M4 18h16"/></>
+  menu: <><path d="M4 6h16M4 12h16M4 18h16"/></>,
+  info: <><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></>
 };
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
