@@ -160,8 +160,8 @@ def test_chat_rejects_session_owned_by_another_client():
         },
     )
 
-    assert response.status_code == 403
-    assert response.json()["error"]["code"] == "CLIENT_IDENTITY_MISMATCH"
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "RESOURCE_NOT_FOUND"
 
 
 def test_activity_endpoint_returns_structured_events():
@@ -195,7 +195,7 @@ def test_payment_detail_returns_masked_review_fields():
 
 
 def test_missing_payment_returns_common_not_found_error():
-    response = client.get(f"/api/v1/payments/pay_missing_{uuid4().hex}")
+    response = client.get(f"/api/v1/payments/pay_missing_{uuid4().hex}", headers={"X-Test-Client": "synthetic-client"})
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "RESOURCE_NOT_FOUND"
@@ -227,7 +227,7 @@ def test_rejection_is_persisted_and_does_not_submit():
 
 
 def test_rejection_of_unknown_payment_returns_404():
-    response = client.post(f"/api/v1/payments/pay_missing_{uuid4().hex}/reject")
+    response = client.post(f"/api/v1/payments/pay_missing_{uuid4().hex}/reject", headers={"X-Test-Client": "synthetic-client"})
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "RESOURCE_NOT_FOUND"
