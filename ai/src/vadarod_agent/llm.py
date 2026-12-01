@@ -25,7 +25,7 @@ class LLMProvider(Protocol):
 
 
 @dataclass(frozen=True)
-class OpenAIResponsesConfig:
+class GroqResponsesConfig:
     api_key: str
     model: str = "openai/gpt-oss-20b"
     base_url: str = "https://api.groq.com/openai/v1"
@@ -33,33 +33,22 @@ class OpenAIResponsesConfig:
     max_output_tokens: int = 400
 
     @classmethod
-    def from_env(cls) -> "OpenAIResponsesConfig | None":
+    def from_env(cls) -> "GroqResponsesConfig | None":
         groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
-        api_key = groq_api_key or os.getenv("OPENAI_API_KEY", "").strip()
+        api_key = groq_api_key
         if not api_key:
             return None
 
-        default_base_url = (
-            "https://api.groq.com/openai/v1"
-            if groq_api_key
-            else "https://api.openai.com/v1"
-        )
-        model = (
-            os.getenv("GROQ_MODEL")
-            or os.getenv("OPENAI_MODEL")
-            or "openai/gpt-oss-20b"
-        ).strip()
-        base_url = (
-            os.getenv("GROQ_BASE_URL")
-            or os.getenv("OPENAI_BASE_URL")
-            or default_base_url
+        model = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip()
+        base_url = os.getenv(
+            "GROQ_BASE_URL", "https://api.groq.com/openai/v1"
         ).rstrip("/")
 
         return cls(
             api_key=api_key,
             model=model,
             base_url=base_url,
-            timeout_seconds=float(os.getenv("OPENAI_TIMEOUT_SECONDS", "12")),
+            timeout_seconds=float(os.getenv("GROQ_TIMEOUT_SECONDS", "30")),
         )
 
 
@@ -132,25 +121,25 @@ _RESPONSE_SCHEMA = {
 }
 
 
-class OpenAIResponsesProvider:
+class GroqResponsesProvider:
     """Small async client for a Responses-compatible API structured JSON output."""
 
     def __init__(
         self,
-        config: OpenAIResponsesConfig,
+        config: GroqResponsesConfig,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         if not config.api_key:
-            raise ValueError("GROQ_API_KEY or OPENAI_API_KEY is required")
+            raise ValueError("GROQ_API_KEY is required")
         if not config.model:
             raise ValueError("The LLM model identifier must not be empty")
         self._config = config
         self._transport = transport
 
     @classmethod
-    def from_env(cls) -> "OpenAIResponsesProvider | None":
-        config = OpenAIResponsesConfig.from_env()
+    def from_env(cls) -> "GroqResponsesProvider | None":
+        config = GroqResponsesConfig.from_env()
         return cls(config) if config is not None else None
 
     async def understand(self, message: str) -> ParsedMessage:
@@ -258,136 +247,3 @@ class OpenAIResponsesProvider:
         return None
 
 
-
-@dataclass(frozen=True)
-class GeminiChatCompletionsConfig:
-    api_key: str
-    model: str = "gemini-3.8-flash"
-    base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
-    timeout_seconds: float = 12.0
-    max_tokens: int = 400
-
-    @classmethod
-    def from_env(cls) -> "GeminiChatCompletionsConfig | None":
-        api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        if not api_key:
-            return None
-
-        return cls(
-            api_key=api_key,
-            model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip(),
-            base_url=os.getenv(
-                "GEMINI_BASE_URL",
-                "https://generativelanguage.googleapis.com/v1beta/openai",
-            ).rstrip("/"),
-            timeout_seconds=float(os.getenv("GEMINI_TIMEOUT_SECONDS", "12")),
-        )
-
-
-class GeminiChatCompletionsProvider:
-    """Gemini API adapter using Google's documented OpenAI-compatible endpoint."""
-
-    def __init__(
-        self,
-        config: GeminiChatCompletionsConfig,
-        *,
-        transport: httpx.AsyncBaseTransport | None = None,
-    ) -> None:
-        if not config.api_key:
-            raise ValueError("GEMINI_API_KEY is required")
-        if not config.model:
-            raise ValueError("GEMINI_MODEL must not be empty")
-        self._config = config
-        self._transport = transport
-
-    @classmethod
-    def from_env(cls) -> "GeminiChatCompletionsProvider | None":
-        config = GeminiChatCompletionsConfig.from_env()
-        return cls(config) if config is not None else None
-
-    async def understand(self, message: str) -> ParsedMessage:
-        request_body = {
-            "model": self._config.model,
-            "messages": [
-                {"role": "system", "content": _SYSTEM_INSTRUCTIONS},
-                {"role": "user", "content": message},
-            ],
-            "temperature": 0.1,
-            "max_tokens": self._config.max_tokens,
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "vadarod_message_understanding",
-                    "strict": True,
-                    "schema": _RESPONSE_SCHEMA,
-                },
-            },
-        }
-        headers = {
-            "Authorization": f"Bearer {self._config.api_key}",
-            "Content-Type": "application/json",
-        }
-
-        try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(self._config.timeout_seconds),
-                transport=self._transport,
-            ) as client:
-                response = await client.post(
-                    f"{self._config.base_url}/chat/completions",
-                    headers=headers,
-                    json=request_body,
-                )
-                response.raise_for_status()
-                payload = response.json()
-        except httpx.HTTPStatusError as exc:
-            # Google returns a useful INVALID_ARGUMENT message in the response
-            # body. Preserve a bounded, credential-safe excerpt for debugging.
-            details = exc.response.text[:1200].replace("\\n", " ").strip()
-            raise LLMProviderError(
-                f"Gemini API returned HTTP {exc.response.status_code}: {details}"
-            ) from exc
-        except (httpx.HTTPError, ValueError) as exc:
-            raise LLMProviderError("Gemini API request failed") from exc
-
-        try:
-            choice = payload["choices"][0]
-            message_data = choice["message"]
-            if message_data.get("refusal"):
-                raise LLMProviderError("Gemini refused the message")
-            raw_text = message_data.get("content")
-            if not isinstance(raw_text, str) or not raw_text.strip():
-                raise LLMProviderError("Gemini response contained no structured output")
-
-            data = json.loads(raw_text)
-            intent = AgentIntent(data["intent"])
-            slots_data = data["slots"]
-            if not isinstance(slots_data, dict):
-                raise TypeError("slots must be an object")
-
-            currency = slots_data.get("currency")
-            if isinstance(currency, str):
-                currency_aliases = {
-                    "€": "EUR",
-                    "евро": "EUR",
-                    "$": "USD",
-                    "доллар": "USD",
-                    "доллары": "USD",
-                    "белорусский рубль": "BYN",
-                    "белорусские рубли": "BYN",
-                }
-                slots_data["currency"] = currency_aliases.get(
-                    currency.casefold(), currency.upper()
-                )
-
-            if isinstance(slots_data.get("amount"), str):
-                slots_data["amount"] = slots_data["amount"].replace(",", ".")
-
-            slots = AgentSlots.model_validate(slots_data)
-            return ParsedMessage(intent=intent, slots=slots)
-        except LLMProviderError:
-            raise
-        except (KeyError, IndexError, TypeError, ValueError) as exc:
-            raise LLMProviderError(
-                "Gemini response did not match the agent schema"
-            ) from exc
