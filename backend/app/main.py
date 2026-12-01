@@ -265,6 +265,24 @@ async def chat(payload: ChatRequest, request: Request):
         None,
     )
 
+    if agent_response.status is AgentStatus.NEEDS_CLARIFICATION:
+        workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
+        next_context = next_context.model_copy(update={"workflow_id": workflow_id})
+        agent_response = agent_response.model_copy(update={"workflow_id": workflow_id})
+        if session.get("context", {}).get("workflow_id") != workflow_id:
+            store.create_workflow(
+                workflow_id=workflow_id,
+                session_id=payload.session_id,
+                intent=agent_response.intent.value if agent_response.intent else "unknown",
+                status="needs_clarification",
+            )
+        store.update_workflow(
+            workflow_id,
+            collected_slots=next_context.collected_slots.model_dump(mode="json"),
+            current_step="awaiting_user_input",
+            status="needs_clarification",
+        )
+
     if tool_action is not None and tool_action.tool_call is not None:
         tool_call = tool_action.tool_call
         workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
