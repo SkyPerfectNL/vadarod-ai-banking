@@ -236,6 +236,8 @@ def test_new_payment_collects_required_fields_before_creating_draft() -> None:
     assert all(action.action_type != "call_tool" for action in response.actions)
     assert "ООО АСТРА" in response.assistant_message
     assert "5000 BYN" in response.assistant_message
+    assert "BY69BPSB30121159460179330000" not in response.assistant_message
+    assert "BY69…0000" in response.assistant_message
 
     response, context = orchestrator.plan(_input("да", context))
     assert response.status is AgentStatus.PROCESSING
