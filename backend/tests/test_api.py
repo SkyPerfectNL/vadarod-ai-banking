@@ -126,7 +126,7 @@ def test_chat_reports_unconfigured_dependencies_and_persists_safe_audit_event():
     body = response.json()
     assert body["status"] == "failed"
     assert body["data"] is None
-    assert "не подключены" in body["assistant_message"]
+    assert "не настроен" in body["assistant_message"]
     assert body["request_id"] == response.headers["X-Request-ID"]
 
     events = app.state.store.list_audit_events(session_id=body["session_id"])
