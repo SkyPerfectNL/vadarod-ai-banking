@@ -1,4 +1,4 @@
-"""OpenAI Responses API adapter for agent intent/slot understanding.
+"""Responses API adapter for agent intent/slot understanding.
 
 The model only returns a typed interpretation of the user message. It does not
 choose tools, build API requests, access backend data, or execute banking actions.
@@ -28,7 +28,7 @@ class LLMProvider(Protocol):
 class OpenAIResponsesConfig:
     api_key: str
     model: str = "openai/gpt-oss-20b"
-    base_url: str = "https://api.openai.com/v1"
+    base_url: str = "https://api.groq.com/openai/v1"
     timeout_seconds: float = 12.0
     max_output_tokens: int = 400
 
@@ -133,7 +133,7 @@ _RESPONSE_SCHEMA = {
 
 
 class OpenAIResponsesProvider:
-    """Small async client for OpenAI's Responses API structured JSON output."""
+    """Small async client for a Responses-compatible API structured JSON output."""
 
     def __init__(
         self,
@@ -142,9 +142,9 @@ class OpenAIResponsesProvider:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         if not config.api_key:
-            raise ValueError("OPENAI_API_KEY is required")
+            raise ValueError("GROQ_API_KEY or OPENAI_API_KEY is required")
         if not config.model:
-            raise ValueError("OPENAI_MODEL must not be empty")
+            raise ValueError("The LLM model identifier must not be empty")
         self._config = config
         self._transport = transport
 
