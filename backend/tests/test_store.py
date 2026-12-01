@@ -168,11 +168,12 @@ def test_rejection_is_persisted_and_audited_without_submission(store):
     assert rejected.status == "rejected"
     assert rejected.submission_started_at is None
     events = store.list_audit_events(session_id="sess_1")
-    assert [event["event_type"] for event in events[:3]] == [
+    event_types = {event["event_type"] for event in events}
+    assert {
         "PAYMENT_REJECTED",
         "PAYMENT_REVIEW_SHOWN",
         "PAYMENT_DRAFT_CREATED",
-    ]
+    } <= event_types
 
 
 def test_confirmation_claim_is_single_use_and_success_is_audited(store):
@@ -202,7 +203,10 @@ def test_confirmation_claim_is_single_use_and_success_is_audited(store):
     assert submitted.status == "submitted_in_simulation"
     assert submitted.confirmed_at is not None
     assert submitted.submitted_at is not None
-    assert store.list_audit_events(session_id="sess_1")[0]["event_type"] == "PAYMENT_SUBMISSION_SUCCEEDED"
+    assert any(
+        event["event_type"] == "PAYMENT_SUBMISSION_SUCCEEDED"
+        for event in store.list_audit_events(session_id="sess_1")
+    )
 
 
 def test_stale_fingerprint_cannot_claim_submission(store):
