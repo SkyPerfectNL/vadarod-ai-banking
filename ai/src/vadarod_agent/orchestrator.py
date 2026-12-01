@@ -6,6 +6,7 @@ orchestrator chooses an allow-listed tool; Backend remains the policy boundary.
 from __future__ import annotations
 
 import logging
+import re
 
 from .context import AgentContextManager
 from .llm import (
@@ -61,6 +62,40 @@ class AgentOrchestrator:
             return self.plan(payload)
 
         deterministic = self._parser.parse(payload)
+
+        # Banking conversations may contain account numbers, counterparties,
+        # balances, amounts and payment purposes. The hackathon brief prohibits
+        # sending bank-provided data to public LLM services without permission.
+        # Keep the entire banking workflow, including clarification turns, local.
+        banking_intents = {
+            AgentIntent.SEARCH_TRANSACTION,
+            AgentIntent.PREPARE_REPEAT_PAYMENT,
+            AgentIntent.PREPARE_NEW_PAYMENT,
+            AgentIntent.FINANCIAL_FORECAST,
+            AgentIntent.EXPLAIN_LAST_ACTION,
+            AgentIntent.PAYMENT_SUBMISSION_REQUEST,
+            AgentIntent.UNSAFE_BANKING_REQUEST,
+        }
+        active_intent = payload.context.active_intent if payload.context else None
+        has_pending_banking_clarification = bool(
+            payload.context
+            and payload.context.pending_field
+            and active_intent in banking_intents
+        )
+        contains_iban = bool(
+            re.search(r"\\bBY\\d{2}[A-Z]{4}\\d{20}\\b", payload.message, re.IGNORECASE)
+        )
+        if (
+            deterministic.intent in banking_intents
+            or has_pending_banking_clarification
+            or contains_iban
+        ):
+            logger.debug(
+                "Banking intent detected request_id=%s; using local understanding",
+                payload.request_id,
+            )
+            return self._plan_parsed(payload, deterministic)
+
         try:
             model_result = await self._llm_provider.understand(payload.message)
             parsed = self._parser.merge_model_output(model_result, payload.message)
