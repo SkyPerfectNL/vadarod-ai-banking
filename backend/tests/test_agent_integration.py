@@ -473,7 +473,7 @@ def test_ambiguous_payment_timeout_retry_reuses_same_tool_call_id(monkeypatch):
 
 
 
-def test_backend_blocks_payment_tool_without_persisted_user_approval(monkeypatch):
+def test_backend_blocks_payment_tool_without_persisted_user_approval():
     session_id = f"sess_{uuid4().hex}"
     client_id = f"client_{uuid4().hex}"
     app.state.store.create_session(session_id, client_id)
@@ -524,8 +524,8 @@ def test_backend_blocks_payment_tool_without_persisted_user_approval(monkeypatch
             execution_calls.append((args, kwargs))
             raise AssertionError("payment tool must be blocked before ToolExecutor")
 
-    monkeypatch.setattr(app.state, "orchestrator", ForgedOrchestrator())
-    monkeypatch.setattr(app.state, "tool_executor", RecordingExecutor())
+    app.state.orchestrator = ForgedOrchestrator()
+    app.state.tool_executor = RecordingExecutor()
 
     try:
         response = client.post(
