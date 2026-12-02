@@ -321,6 +321,17 @@ async def chat(payload: ChatRequest, request: Request):
         agent_input
     )
 
+    if agent_response.intent is not None:
+        store.append_audit_event(
+            request_id=request_id,
+            session_id=payload.session_id,
+            workflow_id=next_context.workflow_id,
+            event_type="INTENT_DETECTED",
+            actor="agent",
+            outcome="classified",
+            metadata={"intent": agent_response.intent.value},
+        )
+
     tool_action = next(
         (
             action for action in agent_response.actions
@@ -330,6 +341,18 @@ async def chat(payload: ChatRequest, request: Request):
     )
 
     if agent_response.status is AgentStatus.NEEDS_CLARIFICATION:
+        store.append_audit_event(
+            request_id=request_id,
+            session_id=payload.session_id,
+            workflow_id=next_context.workflow_id,
+            event_type="CLARIFICATION_REQUESTED",
+            actor="agent",
+            outcome="requested",
+            metadata={
+                "intent": agent_response.intent.value if agent_response.intent else None,
+                "required_field_count": len(agent_response.required_fields),
+            },
+        )
         workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
         next_context = next_context.model_copy(update={"workflow_id": workflow_id})
         agent_response = agent_response.model_copy(update={"workflow_id": workflow_id})
@@ -383,6 +406,19 @@ async def chat(payload: ChatRequest, request: Request):
                 current_step="tool_execution",
                 status="processing",
             )
+            store.append_audit_event(
+                request_id=request_id,
+                session_id=payload.session_id,
+                workflow_id=workflow_id,
+                event_type="TOOL_CALL_STARTED",
+                actor="backend",
+                outcome="started",
+                resource_id=tool_call.tool_call_id,
+                metadata={
+                    "tool_name": tool_call.tool_name.value,
+                    "step": step + 1,
+                },
+            )
             result = await request.app.state.tool_executor.execute(
                 tool_call,
                 intent=current_response.intent,
@@ -409,6 +445,22 @@ async def chat(payload: ChatRequest, request: Request):
                 },
             )
 
+            store.append_audit_event(
+                request_id=request_id,
+                session_id=payload.session_id,
+                workflow_id=workflow_id,
+                event_type="TOOL_CALL_SUCCEEDED" if result.success else "TOOL_CALL_FAILED",
+                actor="backend",
+                outcome="success" if result.success else "failed",
+                resource_id=result.tool_call_id,
+                metadata={
+                    "tool_name": result.tool_name.value,
+                    "source_count": len(result.source_ids),
+                    "error_code": result.error.code if result.error else None,
+                    "step": step + 1,
+                },
+            )
+
             if current_response.intent is AgentIntent.FINANCIAL_FORECAST:
                 continuation_input = agent_input.model_copy(
                     update={"context": current_context}
@@ -422,6 +474,17 @@ async def chat(payload: ChatRequest, request: Request):
                 items = (result.data or {}).get("items", [])
                 tool_name = tool_call.tool_name.value
                 if tool_name == "search_documents":
+                    if items:
+                        store.append_audit_event(
+                            request_id=request_id,
+                            session_id=payload.session_id,
+                            workflow_id=workflow_id,
+                            event_type="TRANSACTION_FOUND",
+                            actor="backend",
+                            outcome="found",
+                            resource_id=items[0].get("id") if len(items) == 1 else None,
+                            metadata={"result_count": len(items)},
+                        )
                     if current_response.intent is AgentIntent.PREPARE_REPEAT_PAYMENT:
                         if len(items) == 1:
                             response_data = {
@@ -523,6 +586,19 @@ async def chat(payload: ChatRequest, request: Request):
 
         agent_response = current_response
         next_context = current_context
+        if (
+            agent_response.intent is AgentIntent.FINANCIAL_FORECAST
+            and agent_response.status is AgentStatus.COMPLETED
+        ):
+            store.append_audit_event(
+                request_id=request_id,
+                session_id=payload.session_id,
+                workflow_id=agent_response.workflow_id,
+                event_type="FORECAST_CALCULATED",
+                actor="agent",
+                outcome="success",
+                metadata={"source_count": len(agent_response.source_ids)},
+            )
         if agent_response.status is AgentStatus.NEEDS_CLARIFICATION:
             workflow_status, current_step = "needs_clarification", "awaiting_user_input"
         elif agent_response.status is AgentStatus.COMPLETED:
