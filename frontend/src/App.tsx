@@ -12,7 +12,7 @@ type ApiTransaction = {
 type Transaction = { id: string; date: string; party: string; note: string; amount: number;
   direction?: "inflow" | "outflow"; status: string; ref: string };
 type Overview = {
-  client: { name: string; account_suffix: string };
+  client: { account_suffix: string };
   balance: string; currency: string;
   metrics: { inflows_month: string; outflows_month: string; period_net: string; planned_documents: number };
   transactions: ApiTransaction[]; updated_at: string;
@@ -177,7 +177,6 @@ function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([
     { id: "welcome", role: "assistant", text: "Я BLACKBOX, финансовый помощник VADAROD. Помогаю анализировать остатки и операции, проверять контрагентов, моделировать финансовые сценарии и подготавливать платёжные документы. Опишите задачу обычным языком." },
   ]);
-  const [sessionId, setSessionId] = useState("");
   const sessionRef = useRef("");
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -192,7 +191,6 @@ function App() {
       method: "POST", body: JSON.stringify({ client_id: DEMO_CLIENT_ID }),
     });
     sessionRef.current = session.session_id;
-    setSessionId(session.session_id);
     return session.session_id;
   };
 
@@ -213,7 +211,6 @@ function App() {
         const data = await api<Overview>("/api/v1/demo/overview");
         if (!active) return;
         sessionRef.current = session.session_id;
-        setSessionId(session.session_id);
         setOverview(data);
         setTransactions(data.transactions.map(mapTransaction));
         setApiStatus("ready");
