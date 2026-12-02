@@ -174,7 +174,7 @@ def test_chat_payment_confirmation_runs_real_backend_service_and_persists_safe_d
             raise AssertionError("A local payment draft was created before approval")
 
         created = send("да")
-        assert created["status"] == "awaiting_confirmation"
+        assert created["status"] == "draft_review_required"
         assert created["data"]["type"] == "payment_draft"
         payment = created["data"]["payment"]
         assert payment["id"] == "20095192"
