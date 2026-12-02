@@ -27,6 +27,7 @@ from app.storage.sqlite import (
     StoreError,
     StoreNotFound,
 )
+from app.explainability import router as explainability_router
 
 
 logger = logging.getLogger(__name__)
@@ -94,6 +95,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
     expose_headers=["X-Request-ID"],
 )
+app.include_router(explainability_router)
 
 
 def _error_response(
