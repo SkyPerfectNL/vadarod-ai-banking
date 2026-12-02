@@ -494,7 +494,7 @@ function App() {
         </div>}
       </section>}
     </main>
-    <footer className="od-footer"><span>VADAROD · BLACKBOX</span><span>Финансовая платформа · Защищённая обработка операций</span></footer>
+    <footer className="od-footer"><span>VADAROD · BLACKBOX</span><span>Финансовая платформа · Контроль доступа и операций</span></footer>
   </div>;
 }
 
