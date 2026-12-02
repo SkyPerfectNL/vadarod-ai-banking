@@ -76,11 +76,24 @@ function parseWhatIfExpense(
   else if (rawCurrency === "ЕВРО") currency = "EUR";
   else if (rawCurrency.startsWith("ДОЛЛАР")) currency = "USD";
 
-  const reserveMatch = /(?:резерв|минимальный остаток)\s*(?:не ниже|в размере|:)?\s*(\d[\d \u00a0]*(?:[,.]\d{1,2})?)/i.exec(message);
-  const reserve = reserveMatch?.[1]
-    ? reserveMatch[1].replace(/[ \u00a0]/g, "").replace(",", ".")
+  const reserveMatch = /(?:резерв|минимальный остаток)\s*(?:не ниже|в размере|:)?\s*(?<reserve>\d[\d \u00a0]*(?:[,.]\d{1,2})?)\s*(?<reserveCurrency>BYN|EUR|USD|RUB|белорусск\w*\s+руб\w*|российск\w*\s+руб\w*|евро|доллар\w*)?/i.exec(message);
+  const reserve = reserveMatch?.groups?.reserve
+    ? reserveMatch.groups.reserve.replace(/[ \u00a0]/g, "").replace(",", ".")
     : null;
-  if (reserve !== null && (!/^\d+(?:\.\d{1,2})?$/.test(reserve) || !Number.isFinite(Number(reserve)))) {
+  const rawReserveCurrency = reserveMatch?.groups?.reserveCurrency?.toUpperCase();
+  const reserveCurrency = rawReserveCurrency?.startsWith("БЕЛОРУССК")
+    ? "BYN"
+    : rawReserveCurrency?.startsWith("РОССИЙСК")
+      ? "RUB"
+      : rawReserveCurrency === "ЕВРО"
+        ? "EUR"
+        : rawReserveCurrency?.startsWith("ДОЛЛАР")
+          ? "USD"
+          : rawReserveCurrency;
+  if (
+    (reserve !== null && (!/^\d+(?:\.\d{1,2})?$/.test(reserve) || !Number.isFinite(Number(reserve))))
+    || (reserveCurrency !== undefined && reserveCurrency !== currency)
+  ) {
     return null;
   }
   return { amount, currency, reserve };
