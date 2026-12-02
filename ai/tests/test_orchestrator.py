@@ -147,7 +147,7 @@ def test_async_orchestrator_uses_configured_llm_provider() -> None:
             assert message == "transakcije"
             return ParsedMessage(
                 intent=AgentIntent.SEARCH_TRANSACTION,
-                slots=AgentSlots(period="za prošli kvartal"),
+                slots=AgentSlots(period="за прошлый квартал"),
             )
 
     orchestrator = AgentOrchestrator(llm_provider=FakeProvider())
@@ -156,7 +156,7 @@ def test_async_orchestrator_uses_configured_llm_provider() -> None:
     )
 
     assert response.status is AgentStatus.PROCESSING
-    assert context.collected_slots.period == "za prošli kvartal"
+    assert context.collected_slots.period == "за прошлый квартал"
     assert response.actions[0].tool_call.tool_name is ToolName.SEARCH_DOCUMENTS
     assert response.actions[0].tool_call.arguments["filters"]["dateFrom"] == "2026-07-01"
     assert response.actions[0].tool_call.arguments["filters"]["dateTo"] == "2026-09-30"
