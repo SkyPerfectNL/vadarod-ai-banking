@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from app.banking.http_adapter import BankingApiError, BankingMockHttpAdapter
+from app.banking.demo_adapter import DemoBankingAdapter
 
 CLIENT_ID = "2000000020"
 OWNED_IBAN = "BY02BPSB30121962750139330010"
@@ -334,3 +335,45 @@ def test_create_draft_upstream_server_error_is_sanitized():
     assert "INTERNAL_SECRET" not in str(exc.value)
     assert [request.method for request in calls].count("POST") == 1
     run(client.aclose())
+
+
+def test_fill_draft_timeout_is_sanitized():
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json=profile_payload())
+        assert request.method == "PATCH"
+        raise httpx.ReadTimeout("private upstream response")
+
+    adapter, client = make_adapter(handler)
+    with pytest.raises(BankingApiError) as exc:
+        run(adapter.fill_payment_draft(
+            CLIENT_ID,
+            "20095192",
+            attributes=[{"enumName": "PAYMENT_PURPOSE", "value": "Оплата"}],
+        ))
+
+    assert exc.value.status_code == 504
+    assert exc.value.code == "BANKING_TIMEOUT"
+    assert exc.value.retryable is True
+    assert "private upstream response" not in str(exc.value)
+    run(client.aclose())
+
+
+def test_archive_demo_adapter_refuses_draft_create_and_fill():
+    adapter = DemoBankingAdapter("2000000021")
+
+    with pytest.raises(RuntimeError, match="read-only"):
+        run(adapter.create_payment_draft(
+            "2000000021",
+            doc_type="PAYDOCBY",
+            service_type="MOBILE_CLIENT",
+            customer_creator_id=30700047,
+            idempotency_key=IDEMPOTENCY_KEY,
+        ))
+
+    with pytest.raises(RuntimeError, match="read-only"):
+        run(adapter.fill_payment_draft(
+            "2000000021",
+            "20095192",
+            attributes=[{"enumName": "PAYMENT_PURPOSE", "value": "Оплата"}],
+        ))
