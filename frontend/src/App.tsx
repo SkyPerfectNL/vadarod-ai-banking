@@ -99,6 +99,26 @@ function parseWhatIfExpense(
   return { amount, currency, reserve };
 }
 
+function recoveryHint(message: string): string {
+  const normalized = message.toLowerCase();
+  if (/не найдено|не найден|нет совпаден/.test(normalized)) {
+    return "Проверьте точное написание контрагента, расширьте период поиска или снимите один из фильтров. Поиск не изменяет банковские документы.";
+  }
+  if (/не настроен|not configured/.test(normalized)) {
+    return "Следующий шаг: проверьте URL и учётные данные банковского Mock API. До его настройки данные из банковского источника недоступны.";
+  }
+  if (/таймаут|не ответил|временно недоступ/.test(normalized)) {
+    return "Следующий шаг: проверьте доступность банковского API и повторите запрос чтения позже. Если выполнялось создание черновика, не повторяйте его до сверки статуса документа.";
+  }
+  if (/некорректн|не прошли проверку|invalid/.test(normalized)) {
+    return "Следующий шаг: проверьте формат суммы, валюты, даты и реквизитов. Запрос остановлен до использования непроверенных параметров.";
+  }
+  if (/подтверждение платежей отключено|payment_confirmation_disabled/.test(normalized)) {
+    return "Подтверждение, подписание и отправка платежей в текущей версии отключены. Можно просмотреть подготовленный черновик, но нельзя отправить его в банк.";
+  }
+  return "Проверьте параметры запроса и журнал действий. Если ошибка повторяется, передайте request ID оператору поддержки.";
+}
+
 function formatMoney(value: number | string, currency = "BYN", signed = false): string {
   const number = Number(value);
   if (!Number.isFinite(number)) return "—";
@@ -259,13 +279,27 @@ function App() {
       if (data?.type === "financial_forecast" && Array.isArray(data.source_documents)) {
         setTransactions((data.source_documents as ApiTransaction[]).map(mapTransaction));
       }
+      const assistantMessage = (
+        data?.type === "transactions"
+        && Array.isArray(data.transactions)
+        && data.transactions.length === 0
+      )
+        ? `${result.assistant_message} ${recoveryHint(result.assistant_message)}`
+        : result.status === "failed"
+          ? `${result.assistant_message} ${recoveryHint(result.assistant_message)}`
+          : result.assistant_message;
       setMessages(previous => [...previous, {
         id: `a-${Date.now()}`, role: "assistant",
-        text: result.assistant_message, status: result.status, data,
+        text: assistantMessage, status: result.status, data,
       }]);
     } catch (error) {
       const messageText = error instanceof Error ? error.message : "Запрос не выполнен.";
-      setMessages(previous => [...previous, { id: `e-${Date.now()}`, role: "assistant", text: `Не удалось выполнить запрос: ${messageText}`, status: "failed" }]);
+      const recovery = recoveryHint(messageText);
+      setMessages(previous => [...previous, {
+        id: `e-${Date.now()}`, role: "assistant",
+        text: `Не удалось выполнить запрос: ${messageText} ${recovery}`,
+        status: "failed",
+      }]);
       setApiError(messageText);
     } finally { setBusy(false); }
   };
@@ -538,6 +572,12 @@ function AgentData({ data, sourceLabel }: { data: Record<string, unknown>; sourc
   }
   if (data.type === "transactions" && Array.isArray(data.transactions)) {
     const rows = data.transactions as ApiTransaction[];
+    if (rows.length === 0) {
+      return <div className="od-agent-data od-empty-results">
+        <strong>Совпадений не найдено</strong>
+        <small>Проверьте название контрагента, расширьте диапазон дат или уберите дополнительный фильтр. Никакие документы не были изменены.</small>
+      </div>;
+    }
     return <div className="od-agent-data od-inline-results">
       {rows.slice(0, 5).map((item, index) =>
         <div className="od-inline-result od-inline-result--detailed" key={String(item.id || index)}>
