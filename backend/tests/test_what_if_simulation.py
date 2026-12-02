@@ -184,3 +184,6 @@ def test_what_if_accepts_zero_expense_for_negated_scenario():
     assert body["balance_after_scenario"] == "36750.00"
     assert body["delta"] == "0.00"
     assert body["banking_state_changed"] is False
+    events = app.state.store.list_audit_events(session_id=session_id)
+    event = next(item for item in events if item["event_type"] == "WHAT_IF_SCENARIO_CALCULATED")
+    assert event["metadata"]["scenario_type"] == "no_additional_expense"
