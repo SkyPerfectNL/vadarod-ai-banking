@@ -125,32 +125,22 @@ def _fingerprint(fields: Mapping[str, str]) -> str:
 
 
 _IBAN_VALUE_RE = re.compile(
-    r"(?<![A-Z0-9])[A-Z]{2}\\s*\\d{2}(?:[\\s-]?[A-Z0-9]){10,30}(?![A-Z0-9])",
+    r"(?<![A-Z0-9])[A-Z]{2}\s*\d{2}(?:[\s-]?[A-Z0-9]){10,30}(?![A-Z0-9])",
     re.IGNORECASE,
 )
-_UNP_VALUE_RE = re.compile(r"(?<!\\d)\\d{9}(?!\\d)")
-_BEARER_VALUE_RE = re.compile(r"\\bBearer\\s+[A-Za-z0-9._~+/-]+=*", re.IGNORECASE)
+_UNP_VALUE_RE = re.compile(r"(?<!\d)\d{9}(?!\d)")
+_BEARER_VALUE_RE = re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]+=*", re.IGNORECASE)
 _JWT_VALUE_RE = re.compile(
-    r"\\beyJ[A-Za-z0-9_-]{5,}\\.[A-Za-z0-9_-]{5,}\\.[A-Za-z0-9_-]{5,}\\b"
+    r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b"
 )
 _API_KEY_VALUE_RE = re.compile(
-    r"\\b(?:sk|pk|ghp|gho|github_pat)_[A-Za-z0-9_-]{12,}\\b",
+    r"\b(?:sk|pk|ghp|gho|github_pat)_[A-Za-z0-9_-]{12,}\b",
     re.IGNORECASE,
 )
 _SECRET_ASSIGNMENT_RE = re.compile(
-    r"\\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\\s*[:=]\\s*[^\\s,;]+",
+    r"\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*[^\s,;]+",
     re.IGNORECASE,
 )
-
-
-def _redact_string(value: str) -> str:
-    """Scrub sensitive values even when callers put them under neutral keys."""
-    value = _IBAN_VALUE_RE.sub("[REDACTED_IBAN]", value)
-    value = _UNP_VALUE_RE.sub("[REDACTED_UNP]", value)
-    value = _BEARER_VALUE_RE.sub("Bearer [REDACTED]", value)
-    value = _JWT_VALUE_RE.sub("[REDACTED_JWT]", value)
-    value = _API_KEY_VALUE_RE.sub("[REDACTED_TOKEN]", value)
-    return _SECRET_ASSIGNMENT_RE.sub("[REDACTED_SECRET]", value)
 
 
 def _redact(value: Any) -> Any:
