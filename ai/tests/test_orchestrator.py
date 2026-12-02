@@ -272,7 +272,7 @@ def test_incomplete_transfer_collects_amount_counterparty_and_purpose() -> None:
     response, context = orchestrator.plan(_input("Оплата поставки", context))
     assert response.status is AgentStatus.FAILED
     assert context.pending_field is None
-    assert "ничего не создано и не отправлено" in response.assistant_message
+    assert "ничего не создано и не отправлено" in response.assistant_message.casefold()
     assert all(action.action_type != "call_tool" for action in response.actions)
 
 
