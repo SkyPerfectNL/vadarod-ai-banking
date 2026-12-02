@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
