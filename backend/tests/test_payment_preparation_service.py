@@ -204,6 +204,7 @@ def test_executor_returns_safe_draft_and_no_full_bank_identifiers(monkeypatch):
         ({"amount": "-1.00"}, "INVALID_AMOUNT"),
         ({"amount": "1.001"}, "INVALID_AMOUNT"),
         ({"amount": 1.0}, "INVALID_AMOUNT"),
+        ({"amount": "1e1000"}, "INVALID_AMOUNT"),
         ({"currency": "GBP"}, "UNSUPPORTED_CURRENCY"),
         ({"purpose": ""}, "INVALID_PAYMENT_PURPOSE"),
         ({"extra": "not-allowed"}, "INVALID_PAYMENT_DRAFT"),
@@ -261,7 +262,7 @@ def test_missing_server_payment_configuration_fails_before_adapter_calls(monkeyp
     store.close()
 
 
-def test_duplicate_retry_reuses_existing_draft_without_a_second_post(monkeypatch):
+def test_duplicate_retry_reuses_existing_draft_with_same_idempotency_key(monkeypatch):
     configure_payment(monkeypatch)
     bank = PaymentBank()
     store = create_store()
