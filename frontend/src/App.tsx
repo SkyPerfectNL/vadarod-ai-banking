@@ -55,11 +55,11 @@ function parseWhatIfExpense(
   defaultCurrency: string,
 ): { amount: string; currency: string; reserve: string | null } | null {
   // JavaScript's \w is ASCII-only. Russian verb endings need explicit Cyrillic ranges.
-  const expenseVerb = "(?:потрат[а-яё]*|расход[а-яё]*|спис[а-яё]*|добав[а-яё]*)";
+  const expenseVerb = "(?:потрат[а-яё]*|трат[а-яё]*|расход[а-яё]*|спис[а-яё]*|добав[а-яё]*)";
   const isScenarioQuestion = /(?:что будет|если|что изменится|смогу ли|хватит ли)/i.test(message)
     && new RegExp(expenseVerb, "i").test(message);
-  const isNegated = new RegExp("(?:^|\\s)не\\s+" + expenseVerb, "i").test(message);
-  const hasAmbiguousRuble = /\bруб[а-яё]*/i.test(message)
+  const isNegated = new RegExp("(?:^|[^а-яё])не\\s+(?:(?:будем|станем|планируем|собираемся)\\s+)?" + expenseVerb, "i").test(message);
+  const hasAmbiguousRuble = /(?:^|[^а-яё])руб[а-яё]*/i.test(message)
     && !/(?:BYN|EUR|USD|RUB|белорусск[а-яё]*|российск[а-яё]*)/i.test(message);
   if (!isScenarioQuestion || hasAmbiguousRuble) return null;
 
