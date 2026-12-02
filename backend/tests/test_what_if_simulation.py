@@ -164,12 +164,13 @@ def test_what_if_rejects_negative_expense_before_adapter_call():
 
 def test_what_if_accepts_zero_expense_for_negated_scenario():
     original_adapter = app.state.banking_adapter
+    session_id = _session()
     app.state.banking_adapter = DemoBankingAdapter()
     try:
         response = client.post(
             "/api/v1/simulations/what-if",
             json={
-                "session_id": _session(),
+                "session_id": session_id,
                 "additional_expense": "0.00",
                 "currency": "BYN",
             },
