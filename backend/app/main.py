@@ -452,7 +452,7 @@ async def simulate_additional_expense(
         actor="user",
         outcome="success",
         metadata={
-            "scenario_type": "single_additional_expense",
+            "scenario_type": "no_additional_expense" if expense == 0 else "single_additional_expense",
             "additional_expense": format(expense, ".2f"),
             "currency": account_currency,
             "balance_before": format(balance, ".2f"),
