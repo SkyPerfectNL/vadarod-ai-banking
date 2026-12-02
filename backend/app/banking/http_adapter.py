@@ -404,6 +404,88 @@ class BankingMockHttpAdapter:
             "balance": balance,
         }
 
+    async def resolve_payment_details(
+        self,
+        client_id: str,
+        *,
+        payer_account_reference: str,
+        counterparty_name: str,
+    ) -> dict[str, Any]:
+        """Resolve private payment fields for Backend-only use; never call from AI tools."""
+        client_number = self._client_number(client_id)
+        if not isinstance(payer_account_reference, str) or not payer_account_reference.strip():
+            raise BankingApiError(400, "INVALID_PAYER_ACCOUNT", "Укажите счёт списания.")
+        reference = payer_account_reference.strip().upper()
+        profile = await self._get_profile(str(client_number))
+        if _IBAN_RE.fullmatch(reference):
+            owned = [account for account in profile["accounts"] if account == reference]
+        elif re.fullmatch(r"[0-9]{4}", reference):
+            owned = [account for account in profile["accounts"] if account.endswith(reference)]
+        else:
+            raise BankingApiError(400, "INVALID_PAYER_ACCOUNT", "Для счёта списания укажите IBAN или последние четыре цифры.")
+        if not owned:
+            raise BankingApiError(403, "ACCOUNT_SCOPE_MISMATCH", "Счёт списания не принадлежит клиенту текущей сессии.")
+        if len(owned) != 1:
+            raise BankingApiError(409, "ACCOUNT_REFERENCE_AMBIGUOUS", "Последние цифры соответствуют нескольким счетам. Уточните счёт.")
+        if not isinstance(counterparty_name, str) or not counterparty_name.strip() or len(counterparty_name) > 160:
+            raise BankingApiError(400, "INVALID_COUNTERPARTY", "Укажите точное название контрагента.")
+
+        raw_response = await self._request(
+            f"/api/v1/clients/{client_number}/counterparties",
+            params={"name": counterparty_name.strip()},
+        )
+        raw_items = self._require_wrapped_list(raw_response, "counterparties", "counterparties")
+        exact_matches = [
+            item for item in raw_items
+            if isinstance(item, dict)
+            and isinstance(item.get("name"), str)
+            and item["name"].strip().casefold() == counterparty_name.strip().casefold()
+        ]
+        if not exact_matches:
+            raise BankingApiError(404, "COUNTERPARTY_NOT_FOUND", "Контрагент не найден в банковском справочнике.")
+        if len(exact_matches) != 1:
+            raise BankingApiError(409, "COUNTERPARTY_AMBIGUOUS", "В банковском справочнике найдено несколько одинаковых контрагентов.")
+        item = exact_matches[0]
+        counterparty_id = item.get("counterparty_id")
+        name = item.get("name")
+        unp = item.get("unp")
+        account = item.get("account")
+        bank = item.get("bank")
+        bic = item.get("bic")
+        if (
+            isinstance(counterparty_id, bool)
+            or not isinstance(counterparty_id, (str, int))
+            or not isinstance(name, str)
+            or not isinstance(unp, (str, int))
+            or not re.fullmatch(r"[0-9]{9}", str(unp))
+            or not isinstance(account, str)
+            or not _IBAN_RE.fullmatch(account)
+            or not isinstance(bank, str)
+            or not bank.strip()
+            or not isinstance(bic, str)
+            or not re.fullmatch(r"[A-Z0-9]{8}(?:[A-Z0-9]{3})?", bic)
+        ):
+            raise BankingApiError(
+                502,
+                "BANKING_INVALID_RESPONSE",
+                "Банковский справочник вернул неполные реквизиты контрагента.",
+                retryable=False,
+            )
+        payer_account = owned[0]
+        return {
+            "payer_account": payer_account,
+            "payer_account_masked": self._mask_iban(payer_account),
+            "counterparty": {
+                "counterparty_id": str(counterparty_id),
+                "name": name,
+                "unp": str(unp),
+                "account": account,
+                "account_masked": self._mask_iban(account),
+                "bank": bank,
+                "bic": bic,
+            },
+        }
+
     async def search_counterparties(
         self,
         client_id: str,
