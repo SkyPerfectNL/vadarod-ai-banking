@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any
+import re
 
 from vadarod_agent.models import (
     AgentIntent,
@@ -34,6 +35,75 @@ class UnavailableBankingAdapter:
     search_documents = _unavailable
     get_document = _unavailable
     get_document_status = _unavailable
+
+
+
+def _normalize_adapter_items(tool_name: ToolName, items: Any) -> list[dict[str, Any]]:
+    """Allow-list every field that may cross from the banking adapter to the agent."""
+    if not isinstance(items, list):
+        raise TypeError("Banking adapter returned an invalid collection")
+    allowed = {
+        ToolName.GET_CLIENT_PROFILE: {"client_id", "name", "bank_name", "accounts_count"},
+        ToolName.LIST_ACCOUNTS: {"accountNumber", "accountSuffix", "clientId"},
+        ToolName.GET_ACCOUNT_BALANCE: {"accountNumber", "clientId", "currency", "balance"},
+        ToolName.SEARCH_COUNTERPARTIES: {
+            "counterparty_id", "name", "unp_masked", "account_masked", "bank", "bic", "client_id"
+        },
+        ToolName.SEARCH_DOCUMENTS: {
+            "id", "docType", "date", "amount", "currency", "counterparty_name", "purpose", "status"
+        },
+        ToolName.GET_DOCUMENT: {
+            "id", "docType", "date", "amount", "currency", "counterparty_name", "purpose", "status"
+        },
+        ToolName.GET_DOCUMENT_STATUS: {"id", "status"},
+    }.get(tool_name)
+    if allowed is None:
+        raise TypeError("No safe output schema is registered for this tool")
+
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise TypeError("Banking adapter returned an invalid row")
+        row: dict[str, Any] = {}
+        for key in allowed:
+            value = item.get(key)
+            if value is None:
+                continue
+            if key == "currency" and isinstance(value, dict):
+                nested = {k: value[k] for k in ("code", "alphaCode") if k in value}
+                if not nested or any(not isinstance(v, str) or len(v) > 8 for v in nested.values()):
+                    raise TypeError("Banking adapter returned invalid currency data")
+                row[key] = nested
+                continue
+            if key == "status" and isinstance(value, dict):
+                nested = {k: value[k] for k in ("id", "name") if k in value}
+                if not isinstance(nested.get("name"), str):
+                    raise TypeError("Banking adapter returned invalid status data")
+                if nested.get("id") is not None and not isinstance(nested["id"], (str, int)):
+                    raise TypeError("Banking adapter returned invalid status id")
+                row[key] = nested
+                continue
+            if not isinstance(value, (str, int, float, bool)):
+                raise TypeError("Banking adapter returned a non-scalar field")
+            if isinstance(value, str) and len(value) > 500:
+                raise TypeError("Banking adapter returned an oversized field")
+            if isinstance(value, bool) and key in {"amount", "balance", "accounts_count", "clientId"}:
+                raise TypeError("Banking adapter returned an invalid numeric field")
+            row[key] = value
+
+        if tool_name in {
+            ToolName.SEARCH_DOCUMENTS, ToolName.GET_DOCUMENT, ToolName.GET_DOCUMENT_STATUS
+        }:
+            identifier = row.get("id")
+            if not isinstance(identifier, (str, int)) or isinstance(identifier, bool):
+                raise TypeError("Banking adapter row has no valid identifier")
+            row["id"] = str(identifier)
+        if tool_name is ToolName.LIST_ACCOUNTS:
+            suffix = row.get("accountSuffix")
+            if not isinstance(suffix, str) or not re.fullmatch(r"\d{4}", suffix):
+                raise TypeError("Banking adapter row has no safe account suffix")
+        normalized.append(row)
+    return normalized
 
 
 class ToolExecutor:
@@ -121,10 +191,7 @@ class ToolExecutor:
                     "Этот инструмент пока не разрешён на стороне Backend.",
                 )
 
-            if not isinstance(items, list) or any(
-                not isinstance(item, dict) for item in items
-            ):
-                raise TypeError("Banking adapter returned an invalid collection")
+            items = _normalize_adapter_items(name, items)
 
             # Defence in depth: reject a balance response that does not repeat
             # the active session client identity. No raw upstream body is exposed.

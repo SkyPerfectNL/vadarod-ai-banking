@@ -65,3 +65,18 @@ From this directory:
     python -m pytest -q
 
 GitHub Actions runs this suite for backend pull requests.
+
+
+## Trusted identity and workflow ownership
+
+Protected chat, activity and payment-resource routes require the host application
+to validate the user's credential and populate
+`request.state.authenticated_client_id` or provide
+`app.state.client_identity_resolver(request)`. The JSON `client_id` field
+is only a compatibility assertion; it never authenticates the caller. Until the
+host auth layer is configured, protected routes return `401`. Tests use an
+explicitly injected test-only resolver and do not add a production header-based
+authentication mechanism.
+
+Existing workflows are resumed only in their original session and for the same
+intent. Foreign or mismatched workflow IDs fail closed.
