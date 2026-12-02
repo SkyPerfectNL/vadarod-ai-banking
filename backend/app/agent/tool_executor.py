@@ -14,6 +14,8 @@ from vadarod_agent.models import (
 from vadarod_agent.tool_registry import ToolRegistry, ToolRegistryError
 
 from app.banking.http_adapter import BankingApiError
+from app.banking.payment_service import PaymentDraftPreparationService
+from app.storage.sqlite import SQLiteStore
 
 
 class BankingAdapterUnavailable(RuntimeError):
@@ -35,6 +37,7 @@ class UnavailableBankingAdapter:
     search_documents = _unavailable
     get_document = _unavailable
     get_document_status = _unavailable
+    resolve_payment_details = _unavailable
     create_payment_draft = _unavailable
     fill_payment_draft = _unavailable
 
@@ -59,6 +62,11 @@ def _normalize_adapter_items(tool_name: ToolName, items: Any) -> list[dict[str, 
             "id", "docType", "date", "amount", "currency", "counterparty_name", "purpose", "status"
         },
         ToolName.GET_DOCUMENT_STATUS: {"id", "status"},
+        ToolName.CREATE_PAYMENT_DRAFT: {
+            "id", "payment_status", "amount", "currency", "counterparty_name",
+            "counterparty_account_masked", "payer_account_masked", "purpose",
+            "review_fingerprint", "expires_at", "version", "submitted",
+        },
     }.get(tool_name)
     if allowed is None:
         raise TypeError("No safe output schema is registered for this tool")
@@ -105,7 +113,8 @@ def _normalize_adapter_items(tool_name: ToolName, items: Any) -> list[dict[str, 
             row[key] = value
 
         if tool_name in {
-            ToolName.SEARCH_DOCUMENTS, ToolName.GET_DOCUMENT, ToolName.GET_DOCUMENT_STATUS
+            ToolName.SEARCH_DOCUMENTS, ToolName.GET_DOCUMENT, ToolName.GET_DOCUMENT_STATUS,
+            ToolName.CREATE_PAYMENT_DRAFT,
         }:
             identifier = row.get("id")
             if not isinstance(identifier, (str, int)) or isinstance(identifier, bool):
@@ -131,12 +140,24 @@ class ToolExecutor:
             ToolName.SEARCH_DOCUMENTS,
             ToolName.GET_DOCUMENT,
             ToolName.GET_DOCUMENT_STATUS,
+            ToolName.CREATE_PAYMENT_DRAFT,
         }
     )
 
-    def __init__(self, banking_adapter: Any, registry: ToolRegistry | None = None):
+    def __init__(
+        self,
+        banking_adapter: Any,
+        registry: ToolRegistry | None = None,
+        *,
+        store: SQLiteStore | None = None,
+    ):
         self._banking = banking_adapter
         self._registry = registry or ToolRegistry()
+        self._payment_drafts = (
+            PaymentDraftPreparationService(banking_adapter, store)
+            if store is not None
+            else None
+        )
 
     async def execute(
         self,
@@ -144,6 +165,8 @@ class ToolExecutor:
         *,
         intent: AgentIntent,
         client_id: str,
+        session_id: str | None = None,
+        request_id: str | None = None,
     ) -> ToolResult:
         if tool_call.tool_name not in self.ALLOWED_TOOLS:
             return self._failure(
@@ -198,6 +221,22 @@ class ToolExecutor:
                 items = [
                     await self._banking.get_document_status(
                         client_id, args["document_id"]
+                    )
+                ]
+            elif name is ToolName.CREATE_PAYMENT_DRAFT:
+                if self._payment_drafts is None or session_id is None or request_id is None:
+                    return self._failure(
+                        tool_call,
+                        "PAYMENT_DRAFT_CONTEXT_REQUIRED",
+                        "Создание черновика недоступно без сохранённой сессии Backend.",
+                    )
+                items = [
+                    await self._payment_drafts.prepare(
+                        client_id=client_id,
+                        session_id=session_id,
+                        request_id=request_id,
+                        tool_call_id=validated.tool_call_id,
+                        validated_payment=args["validated_payment"],
                     )
                 ]
             else:
