@@ -144,7 +144,7 @@ def test_explain_last_action_fails_closed_without_audit_context() -> None:
 def test_async_orchestrator_uses_configured_llm_provider() -> None:
     class FakeProvider:
         async def understand(self, message: str) -> ParsedMessage:
-            assert message == "pokaži transakcije za prošli kvartal"
+            assert message == "transakcije"
             return ParsedMessage(
                 intent=AgentIntent.SEARCH_TRANSACTION,
                 slots=AgentSlots(period="za prošli kvartal"),
@@ -152,7 +152,7 @@ def test_async_orchestrator_uses_configured_llm_provider() -> None:
 
     orchestrator = AgentOrchestrator(llm_provider=FakeProvider())
     response, context = asyncio.run(
-        orchestrator.plan_async(_input("pokaži transakcije za prošli kvartal"))
+        orchestrator.plan_async(_input("transakcije"))
     )
 
     assert response.status is AgentStatus.PROCESSING
@@ -160,6 +160,19 @@ def test_async_orchestrator_uses_configured_llm_provider() -> None:
     assert response.actions[0].tool_call.tool_name is ToolName.SEARCH_DOCUMENTS
     assert response.actions[0].tool_call.arguments["filters"]["dateFrom"] == "2026-07-01"
     assert response.actions[0].tool_call.arguments["filters"]["dateTo"] == "2026-09-30"
+
+
+def test_previous_quarter_is_normalized_to_exact_dates() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Покажи операции за прошлый квартал")
+    )
+
+    assert response.status is AgentStatus.PROCESSING
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.SEARCH_DOCUMENTS
+    assert call.arguments["filters"]["dateFrom"] == "2026-07-01"
+    assert call.arguments["filters"]["dateTo"] == "2026-09-30"
 
 
 def test_async_orchestrator_falls_back_when_llm_provider_fails() -> None:
