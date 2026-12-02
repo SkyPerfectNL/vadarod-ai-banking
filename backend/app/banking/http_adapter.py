@@ -1,4 +1,4 @@
-"""Read-only HTTP adapter for the organiser-provided banking Mock API.
+"""HTTP adapter for the organiser-provided Banking Mock API.
 
 The public methods return deliberately reduced response objects. Raw profile,
 account and document payloads never cross this adapter boundary into the agent.
@@ -42,7 +42,7 @@ class BankingApiError(RuntimeError):
 
 
 class BankingMockHttpAdapter:
-    """Async read-only client for the exact endpoints in the organiser DOCX files."""
+    """Async client for the documented organiser Banking Mock API endpoints."""
 
     def __init__(
         self,
