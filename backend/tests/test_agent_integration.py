@@ -37,6 +37,12 @@ class SyncASGITestClient:
         self.application = application
 
     def post(self, url, **kwargs):
+        headers = dict(kwargs.pop("headers", {}))
+        payload = kwargs.get("json") or {}
+        if payload.get("client_id"):
+            headers.setdefault("X-Test-Client", payload["client_id"])
+        kwargs["headers"] = headers
+
         async def send():
             import httpx
 
@@ -49,6 +55,7 @@ class SyncASGITestClient:
         return asyncio.run(send())
 
 
+app.state.client_identity_resolver = lambda request: request.headers.get('X-Test-Client')
 client = SyncASGITestClient(app)
 
 
@@ -107,6 +114,7 @@ def test_chat_runs_orchestrator_and_executor_and_persists_context(monkeypatch):
     app.state.tool_executor = ToolExecutor(FakeBankingAdapter())
     session_id = f"sess_{uuid4().hex}"
     client_id = f"client_{uuid4().hex}"
+    app.state.store.create_session(session_id, client_id)
 
     response = client.post(
         "/api/v1/chat/messages",
@@ -134,6 +142,7 @@ def test_chat_persists_clarification_context_between_messages(monkeypatch):
     app.state.tool_executor = ToolExecutor(FakeBankingAdapter())
     session_id = f"sess_{uuid4().hex}"
     client_id = f"client_{uuid4().hex}"
+    app.state.store.create_session(session_id, client_id)
 
     first = client.post(
         "/api/v1/chat/messages",
@@ -146,6 +155,13 @@ def test_chat_persists_clarification_context_between_messages(monkeypatch):
     assert first.status_code == 200
     assert first.json()["status"] == "needs_clarification"
     assert first.json()["required_fields"] == ["period"]
+    workflow_id = first.json()["workflow_id"]
+    assert workflow_id
+    saved_after_first = app.state.store.get_session(session_id)
+    assert saved_after_first["context"]["workflow_id"] == workflow_id
+    first_workflow = app.state.store.get_workflow(workflow_id)
+    assert first_workflow.session_id == session_id
+    assert first_workflow.status == "needs_clarification"
 
     second = client.post(
         "/api/v1/chat/messages",
@@ -158,16 +174,25 @@ def test_chat_persists_clarification_context_between_messages(monkeypatch):
     assert second.status_code == 200
     assert second.json()["status"] == "completed"
     assert second.json()["data"]["type"] == "transaction"
+    assert second.json()["workflow_id"] == workflow_id
+    saved_after_second = app.state.store.get_session(session_id)
+    assert saved_after_second["context"]["workflow_id"] == workflow_id
+    resumed_workflow = app.state.store.get_workflow(workflow_id)
+    assert resumed_workflow.session_id == session_id
+    assert resumed_workflow.status == "completed"
 
 
 def test_chat_does_not_claim_success_when_banking_adapter_is_unconfigured(monkeypatch):
     app.state.tool_executor = ToolExecutor(UnavailableBankingAdapter())
+    session_id = f"sess_{uuid4().hex}"
+    client_id = f"client_{uuid4().hex}"
+    app.state.store.create_session(session_id, client_id)
     response = client.post(
         "/api/v1/chat/messages",
         json={
-            "session_id": f"sess_{uuid4().hex}",
+            "session_id": session_id,
             "message": "Покажи последний платёж",
-            "client_id": f"client_{uuid4().hex}",
+            "client_id": client_id,
         },
     )
     assert response.status_code == 200

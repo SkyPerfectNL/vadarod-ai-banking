@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.errors import BackendError, ErrorEnvelope
 from app.core.request_id import RequestIdMiddleware, get_request_id
+from app.core.identity import assert_client_id_claim, get_authenticated_client_id, require_resource_owner
 from vadarod_agent import AgentContext, AgentInput, AgentOrchestrator
 from vadarod_agent.models import AgentStatus
 
@@ -26,6 +27,38 @@ from app.storage.sqlite import (
 
 logger = logging.getLogger(__name__)
 
+
+def _ensure_session_workflow(
+    store: SQLiteStore,
+    *,
+    workflow_id: str,
+    session_id: str,
+    intent: str,
+    initial_status: str,
+) -> None:
+    """Create a workflow once, then resume it only inside its owning session."""
+    try:
+        workflow = store.get_workflow(workflow_id)
+    except StoreNotFound:
+        try:
+            workflow = store.create_workflow(
+                workflow_id=workflow_id,
+                session_id=session_id,
+                intent=intent,
+                status=initial_status,
+            )
+        except StoreConflict:
+            # A concurrent request may have created the same workflow.
+            workflow = store.get_workflow(workflow_id)
+
+    if workflow.session_id != session_id or workflow.intent != intent:
+        raise BackendError(
+            status_code=404,
+            code="RESOURCE_NOT_FOUND",
+            message="Запрошенный ресурс не найден.",
+        )
+
+
 app = FastAPI(title="VADAROD AI Banking Agent API", version="0.1.0")
 app.state.store = SQLiteStore.from_database_url(
     os.getenv("DATABASE_URL", "sqlite:///./vadarod.db")
@@ -38,7 +71,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-Request-ID"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
     expose_headers=["X-Request-ID"],
 )
 
@@ -206,15 +239,17 @@ def health(request: Request):
 @app.post("/api/v1/chat/sessions", status_code=201)
 def create_chat_session(payload: SessionCreateRequest, request: Request):
     store: SQLiteStore = request.app.state.store
+    authenticated_client_id = get_authenticated_client_id(request)
+    assert_client_id_claim(payload.client_id, authenticated_client_id)
     session_id = f"sess_{uuid4().hex}"
-    session = store.create_session(session_id, payload.client_id)
+    session = store.create_session(session_id, authenticated_client_id)
     store.append_audit_event(
         request_id=get_request_id(request),
         session_id=session_id,
         event_type="SESSION_CREATED",
         actor="user",
         outcome="success",
-        metadata={"client_id": payload.client_id},
+        metadata={"client_id": authenticated_client_id},
     )
     return {
         "session_id": session["session_id"],
@@ -226,20 +261,10 @@ def create_chat_session(payload: SessionCreateRequest, request: Request):
 @app.post("/api/v1/chat/messages")
 async def chat(payload: ChatRequest, request: Request):
     store: SQLiteStore = request.app.state.store
-    try:
-        session = store.get_session(payload.session_id)
-    except StoreNotFound:
-        try:
-            session = store.create_session(payload.session_id, payload.client_id)
-        except StoreConflict:
-            session = store.get_session(payload.session_id)
-
-    if session["client_id"] != payload.client_id:
-        raise BackendError(
-            status_code=403,
-            code="SESSION_CLIENT_MISMATCH",
-            message="Сессия не принадлежит указанному клиенту.",
-        )
+    authenticated_client_id = get_authenticated_client_id(request)
+    assert_client_id_claim(payload.client_id, authenticated_client_id)
+    session = store.get_session(payload.session_id)
+    require_resource_owner(session["client_id"], authenticated_client_id)
 
     request_id = get_request_id(request)
     store.append_audit_event(
@@ -255,7 +280,7 @@ async def chat(payload: ChatRequest, request: Request):
     context = AgentContext.model_validate(stored_context) if stored_context else None
     agent_input = AgentInput(
         session_id=payload.session_id,
-        client_id=payload.client_id,
+        client_id=authenticated_client_id,
         message=payload.message,
         request_id=request_id,
         context=context,
@@ -276,13 +301,13 @@ async def chat(payload: ChatRequest, request: Request):
         workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
         next_context = next_context.model_copy(update={"workflow_id": workflow_id})
         agent_response = agent_response.model_copy(update={"workflow_id": workflow_id})
-        if session.get("context", {}).get("workflow_id") != workflow_id:
-            store.create_workflow(
-                workflow_id=workflow_id,
-                session_id=payload.session_id,
-                intent=agent_response.intent.value if agent_response.intent else "unknown",
-                status="needs_clarification",
-            )
+        _ensure_session_workflow(
+            store,
+            workflow_id=workflow_id,
+            session_id=payload.session_id,
+            intent=agent_response.intent.value if agent_response.intent else "unknown",
+            initial_status="needs_clarification",
+        )
         store.update_workflow(
             workflow_id,
             collected_slots=next_context.collected_slots.model_dump(mode="json"),
@@ -295,24 +320,23 @@ async def chat(payload: ChatRequest, request: Request):
         workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
         next_context = next_context.model_copy(update={"workflow_id": workflow_id})
         agent_response = agent_response.model_copy(update={"workflow_id": workflow_id})
-        if session.get("context", {}).get("workflow_id") != workflow_id:
-            store.create_workflow(
-                workflow_id=workflow_id,
-                session_id=payload.session_id,
-                intent=agent_response.intent.value if agent_response.intent else "unknown",
-                status="processing",
-            )
+        _ensure_session_workflow(
+            store,
+            workflow_id=workflow_id,
+            session_id=payload.session_id,
+            intent=agent_response.intent.value if agent_response.intent else "unknown",
+            initial_status="processing",
+        )
         store.update_workflow(
             workflow_id,
             collected_slots=next_context.collected_slots.model_dump(mode="json"),
             current_step="tool_execution",
-            status="processing",
         )
 
         result = await request.app.state.tool_executor.execute(
             tool_call,
             intent=agent_response.intent,
-            client_id=payload.client_id,
+            client_id=authenticated_client_id,
         )
         if result.success:
             items = (result.data or {}).get("items", [])
@@ -403,7 +427,9 @@ async def chat(payload: ChatRequest, request: Request):
 @app.get("/api/v1/payments/{payment_id}")
 def get_payment(payment_id: str, request: Request):
     store: SQLiteStore = request.app.state.store
+    authenticated_client_id = get_authenticated_client_id(request)
     draft = store.get_payment_draft(payment_id)
+    require_resource_owner(draft.client_id, authenticated_client_id)
     return {
         "payment": {
             "id": draft.payment_id,
@@ -429,10 +455,12 @@ def get_activity(
     limit: int = Query(default=100, ge=1, le=500),
 ):
     store: SQLiteStore = request.app.state.store
+    authenticated_client_id = get_authenticated_client_id(request)
     if session_id is not None:
-        store.get_session(session_id)
+        session = store.get_session(session_id)
+        require_resource_owner(session["client_id"], authenticated_client_id)
     return {
-        "events": store.list_audit_events(session_id=session_id, limit=limit),
+        "events": store.list_audit_events(session_id=session_id, client_id=authenticated_client_id, limit=limit),
         "request_id": get_request_id(request),
     }
 
@@ -455,6 +483,9 @@ def reject_payment(
     payload: RejectPaymentRequest | None = None,
 ):
     store: SQLiteStore = request.app.state.store
+    authenticated_client_id = get_authenticated_client_id(request)
+    existing_draft = store.get_payment_draft(payment_id)
+    require_resource_owner(existing_draft.client_id, authenticated_client_id)
     reason = payload.reason if payload is not None else "user_rejected"
     draft = store.reject_payment(
         payment_id,
