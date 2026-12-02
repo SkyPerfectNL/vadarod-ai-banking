@@ -264,5 +264,5 @@ def test_audit_redacts_sensitive_values_even_under_neutral_metadata_keys():
     assert "Bearer [REDACTED]" in serialized
     assert "[REDACTED_JWT]" in serialized
     assert "[REDACTED_SECRET]" in serialized
-    assert '"safe_count": 2' in serialized
+    assert events[0]["metadata"]["safe_count"] == 2
     store.close()
