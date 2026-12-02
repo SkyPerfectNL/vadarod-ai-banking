@@ -40,15 +40,10 @@ def get_accounts(headers=None):
     return asyncio.run(send())
 
 
-def test_accounts_endpoint_returns_only_masked_accounts_and_request_id(monkeypatch):
+def test_accounts_endpoint_returns_only_masked_accounts_and_request_id():
     adapter = AccountsAdapter()
-    monkeypatch.setattr(app.state, "banking_adapter", adapter)
-    monkeypatch.setattr(
-        app.state,
-        "client_identity_resolver",
-        lambda request: request.headers.get("X-Test-Client"),
-        raising=False,
-    )
+    app.state.banking_adapter = adapter
+    app.state.client_identity_resolver = lambda request: request.headers.get("X-Test-Client")
 
     response = get_accounts({"X-Test-Client": CLIENT_ID})
 
@@ -66,7 +61,7 @@ def test_accounts_endpoint_returns_only_masked_accounts_and_request_id(monkeypat
     assert adapter.calls == [CLIENT_ID]
 
 
-def test_accounts_endpoint_fails_closed_when_adapter_returns_full_iban(monkeypatch):
+def test_accounts_endpoint_fails_closed_when_adapter_returns_full_iban():
     adapter = AccountsAdapter(
         [
             {
@@ -91,18 +86,14 @@ def test_accounts_endpoint_fails_closed_when_adapter_returns_full_iban(monkeypat
     assert RAW_ACCOUNT not in response.text
 
 
-def test_accounts_endpoint_requires_trusted_client_identity(monkeypatch):
+def test_accounts_endpoint_requires_trusted_client_identity():
     adapter = AccountsAdapter()
-    monkeypatch.setattr(app.state, "banking_adapter", adapter)
-    monkeypatch.setattr(
-        app.state,
-        "client_identity_resolver",
-        lambda request: None,
-        raising=False,
-    )
+    app.state.banking_adapter = adapter
+    app.state.client_identity_resolver = lambda request: None
 
     response = get_accounts()
 
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "AUTHENTICATION_REQUIRED"
     assert adapter.calls == []
+    app.state.client_identity_resolver = lambda request: request.headers.get("X-Test-Client")
