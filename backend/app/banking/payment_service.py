@@ -205,7 +205,14 @@ class PaymentDraftPreparationService:
             )
             document_id = created.get("id") if isinstance(created, dict) else None
             if not isinstance(document_id, str) or not re.fullmatch(r"[0-9]{1,20}", document_id):
-                raise BankingApiError(502, "BANKING_INVALID_RESPONSE", "Банковский сервис не вернул корректный номер черновика.")
+                # The POST may have committed even if its response was malformed.
+                # Recovery must replay the same idempotency key, never start a fresh payment.
+                raise BankingApiError(
+                    502,
+                    "PAYMENT_DRAFT_CREATE_UNCONFIRMED",
+                    "Банк не подтвердил результат создания черновика. Повторите восстановление с тем же запросом.",
+                    retryable=True,
+                )
 
             attributes = [
                 {"enumName": "PAYMENT_TYPE", "value": settings["payment_type"]},
@@ -235,25 +242,40 @@ class PaymentDraftPreparationService:
             if str(filled_document_id) != document_id:
                 raise BankingApiError(
                     502,
-                    "BANKING_INVALID_RESPONSE",
-                    "Банковский сервис не подтвердил заполнение созданного черновика.",
-                    retryable=False,
+                    "PAYMENT_DRAFT_FILL_UNCONFIRMED",
+                    "Банк не подтвердил заполнение черновика. Повторите восстановление с тем же запросом.",
+                    retryable=True,
                 )
         except BankingApiError as exc:
+            document_id = locals().get("document_id")
+            phase = "fill" if document_id else "create"
+            safe_error = exc
+            if document_id and not exc.retryable:
+                # The create succeeded; a failed/invalid PATCH response is
+                # ambiguous about the document state. Retrying with the same
+                # stable tool-call id is the only safe recovery path.
+                safe_error = BankingApiError(
+                    502,
+                    "PAYMENT_DRAFT_FILL_UNCONFIRMED",
+                    "Банк не подтвердил заполнение черновика. Повторите восстановление с тем же запросом.",
+                    retryable=True,
+                )
             self._store.append_audit_event(
                 request_id=request_id,
                 session_id=session_id,
                 event_type="PAYMENT_DRAFT_UPSTREAM_FAILED",
                 actor="backend",
                 outcome="failed_or_ambiguous",
-                resource_id=locals().get("document_id"),
+                resource_id=document_id,
                 metadata={
-                    "error_code": exc.code,
-                    "phase": "fill" if locals().get("document_id") else "create",
+                    "error_code": safe_error.code,
+                    "phase": phase,
                 },
             )
-            # Never retry POST automatically: after a timeout the bank may have
-            # created a document. Reconcile using the same stable tool-call key.
+            # Never retry POST with a new key: after a timeout the bank may
+            # already have created a document. Recovery uses the same key.
+            if safe_error is not exc:
+                raise safe_error from exc
             raise
         except Exception as exc:
             self._store.append_audit_event(
@@ -266,14 +288,13 @@ class PaymentDraftPreparationService:
                 metadata={
                     "error_code": "UNEXPECTED_UPSTREAM_FAILURE",
                     "phase": "fill" if locals().get("document_id") else "create",
-                    "idempotency_key": idem_key,
                 },
             )
             raise BankingApiError(
                 502,
-                "BANKING_PAYMENT_PREPARATION_FAILED",
-                "Банковский сервис не завершил подготовку черновика. Повторный POST автоматически не выполнялся.",
-                retryable=False,
+                "PAYMENT_DRAFT_UPSTREAM_UNCONFIRMED",
+                "Банк не подтвердил результат подготовки черновика. Повторите восстановление с тем же запросом.",
+                retryable=True,
             ) from exc
 
         expires_at = (now + timedelta(minutes=settings["ttl_minutes"])).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -346,8 +367,8 @@ class PaymentDraftPreparationService:
             raise BankingApiError(
                 503,
                 "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED",
-                "Банковский черновик подготовлен, но Backend не смог сохранить его для проверки. Не повторяйте создание; требуется сверка по номеру документа.",
-                retryable=False,
+                "Банковский черновик подготовлен, но Backend не смог сохранить его для проверки. Повторите восстановление с тем же запросом; новый документ создаваться не должен.",
+                retryable=True,
             ) from exc
 
         return self._to_safe_payload(draft)

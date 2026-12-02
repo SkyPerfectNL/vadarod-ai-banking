@@ -167,6 +167,7 @@ class ToolExecutor:
         client_id: str,
         session_id: str | None = None,
         request_id: str | None = None,
+        payment_authorized: bool = False,
     ) -> ToolResult:
         if tool_call.tool_name not in self.ALLOWED_TOOLS:
             return self._failure(
@@ -229,6 +230,12 @@ class ToolExecutor:
                         tool_call,
                         "PAYMENT_DRAFT_CONTEXT_REQUIRED",
                         "Создание черновика недоступно без сохранённой сессии Backend.",
+                    )
+                if not payment_authorized:
+                    return self._failure(
+                        tool_call,
+                        "PAYMENT_CONFIRMATION_REQUIRED",
+                        "Backend не разрешил создание черновика без подтверждённого согласия пользователя.",
                     )
                 items = [
                     await self._payment_drafts.prepare(

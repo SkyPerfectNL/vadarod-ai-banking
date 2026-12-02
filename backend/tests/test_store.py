@@ -306,3 +306,21 @@ def test_audit_limit_is_bounded(store):
     assert len(store.list_audit_events(limit=2)) == 2
     with pytest.raises(ValueError):
         store.list_audit_events(limit=501)
+
+
+def test_workflow_can_wait_for_payment_confirmation(store):
+    create_session(store)
+    store.create_workflow(
+        workflow_id="wf_payment_approval",
+        session_id="sess_1",
+        intent="prepare_new_payment",
+    )
+
+    updated = store.update_workflow(
+        "wf_payment_approval",
+        current_step="awaiting_confirmation",
+        status="awaiting_confirmation",
+    )
+
+    assert updated.status == "awaiting_confirmation"
+    assert updated.current_step == "awaiting_confirmation"

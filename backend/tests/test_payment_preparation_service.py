@@ -7,7 +7,7 @@ import pytest
 
 from app.agent.tool_executor import ToolExecutor
 from app.banking.payment_service import PaymentDraftPreparationService
-from app.storage.sqlite import SQLiteStore
+from app.storage.sqlite import SQLiteStore, StoreNotFound
 from vadarod_agent.models import AgentIntent, ToolCall, ToolName
 
 
@@ -185,6 +185,7 @@ def test_executor_returns_safe_draft_and_no_full_bank_identifiers(monkeypatch):
         client_id=CLIENT_ID,
         session_id="session-pay",
         request_id="req-payment",
+        payment_authorized=True,
     ))
 
     assert result.success is True
@@ -315,13 +316,96 @@ def test_local_persistence_failure_is_reported_without_claiming_review_ready(mon
         ))
 
     assert exc.value.code == "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED"
-    assert exc.value.retryable is False
+    assert exc.value.retryable is True
     assert [item[0] for item in bank.calls] == ["resolve", "create", "fill"]
     assert store.events[0]["event_type"] == "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED"
     assert "database detail" not in str(store.events)
     assert PAYER_IBAN not in json.dumps(store.events)
     assert CP_IBAN not in json.dumps(store.events)
     assert CP_UNP not in json.dumps(store.events)
+
+
+def test_local_persistence_failure_recovers_same_draft_with_same_idempotency_key(monkeypatch):
+    configure_payment(monkeypatch)
+    bank = PaymentBank()
+    inner_store = create_store()
+
+    class FailFirstPersistenceStore:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+            self.create_attempts = 0
+
+        def __getattr__(self, name):
+            return getattr(self.wrapped, name)
+
+        def create_payment_draft(self, **kwargs):
+            self.create_attempts += 1
+            if self.create_attempts == 1:
+                raise RuntimeError("simulated local database outage")
+            return self.wrapped.create_payment_draft(**kwargs)
+
+    store = FailFirstPersistenceStore(inner_store)
+    service = PaymentDraftPreparationService(bank, store)
+    kwargs = {
+        "client_id": CLIENT_ID,
+        "session_id": "session-pay",
+        "request_id": "req-local-recovery",
+        "tool_call_id": "stable-local-persist-attempt",
+        "validated_payment": payment_data(),
+    }
+
+    from app.banking.http_adapter import BankingApiError
+    with pytest.raises(BankingApiError) as first_error:
+        run(service.prepare(**kwargs))
+
+    assert first_error.value.code == "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED"
+    assert first_error.value.retryable is True
+    with pytest.raises(StoreNotFound):
+        inner_store.get_payment_draft("20095192")
+
+    recovered = run(service.prepare(**kwargs))
+    assert recovered["id"] == "20095192"
+    assert recovered["payment_status"] == "pending_confirmation"
+    create_calls = [call for call in bank.calls if call[0] == "create"]
+    fill_calls = [call for call in bank.calls if call[0] == "fill"]
+    assert len(create_calls) == 2
+    assert create_calls[0][-1] == create_calls[1][-1]
+    assert len(fill_calls) == 2
+    assert inner_store.get_payment_draft("20095192").status == "pending_confirmation"
+    event_types = {
+        event["event_type"]
+        for event in inner_store.list_audit_events(session_id="session-pay")
+    }
+    assert "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED" in event_types
+    assert "PAYMENT_DRAFT_CREATED" in event_types
+    inner_store.close()
+
+
+def test_executor_rejects_payment_draft_without_backend_confirmation(monkeypatch):
+    configure_payment(monkeypatch)
+    bank = PaymentBank()
+    store = create_store()
+    executor = ToolExecutor(bank, store=store)
+    call = ToolCall(
+        tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+        arguments={
+            "client_id": CLIENT_ID,
+            "validated_payment": payment_data(),
+        },
+    )
+
+    result = run(executor.execute(
+        call,
+        intent=AgentIntent.PREPARE_REPEAT_PAYMENT,
+        client_id=CLIENT_ID,
+        session_id="session-pay",
+        request_id="req-no-approval",
+    ))
+
+    assert result.success is False
+    assert result.error.code == "PAYMENT_CONFIRMATION_REQUIRED"
+    assert bank.calls == []
+    store.close()
 
 def test_create_timeout_is_ambiguous_and_retry_reuses_same_idempotency_key(monkeypatch):
     from app.banking.http_adapter import BankingApiError
@@ -441,36 +525,120 @@ def test_fill_timeout_never_persists_or_exposes_review_ready_draft(monkeypatch):
     store.close()
 
 
-def test_wrong_document_id_from_fill_response_is_not_reviewable(monkeypatch):
+def test_wrong_document_id_from_fill_response_requires_same_key_recovery(monkeypatch):
     from app.banking.http_adapter import BankingApiError
 
     configure_payment(monkeypatch)
 
-    class WrongDocumentBank(PaymentBank):
+    class WrongDocumentOnceBank(PaymentBank):
+        def __init__(self):
+            super().__init__()
+            self.create_keys = []
+            self.fill_attempts = 0
+
+        async def create_payment_draft(
+            self, client_id, *, doc_type, service_type, customer_creator_id, idempotency_key
+        ):
+            self.create_keys.append(idempotency_key)
+            return {"id": "20095192", "location": f"/api/v1/clients/{client_id}/documents/20095192"}
+
         async def fill_payment_draft(self, client_id, document_id, *, attributes, is_favorite=None):
-            await super().fill_payment_draft(
+            self.fill_attempts += 1
+            if self.fill_attempts == 1:
+                await super().fill_payment_draft(
+                    client_id, document_id, attributes=attributes, is_favorite=is_favorite
+                )
+                return {"id": "20095193", "status": {"id": 17010, "name": "Черновик"}}
+            return await super().fill_payment_draft(
                 client_id, document_id, attributes=attributes, is_favorite=is_favorite
             )
-            return {"id": "20095193", "status": {"id": 17010, "name": "Черновик"}}
 
-    bank = WrongDocumentBank()
+    bank = WrongDocumentOnceBank()
     store = create_store()
     service = PaymentDraftPreparationService(bank, store)
+    kwargs = {
+        "client_id": CLIENT_ID,
+        "session_id": "session-pay",
+        "request_id": "req-wrong-fill-id",
+        "tool_call_id": "tool-wrong-fill-id",
+        "validated_payment": payment_data(),
+    }
 
     with pytest.raises(BankingApiError) as exc:
-        run(service.prepare(
-            client_id=CLIENT_ID,
-            session_id="session-pay",
-            request_id="req-wrong-fill-id",
-            tool_call_id="tool-wrong-fill-id",
-            validated_payment=payment_data(),
-        ))
+        run(service.prepare(**kwargs))
 
-    assert exc.value.code == "BANKING_INVALID_RESPONSE"
+    assert exc.value.code == "PAYMENT_DRAFT_FILL_UNCONFIRMED"
+    assert exc.value.retryable is True
     with pytest.raises(Exception):
         store.get_payment_draft("20095192")
+
+    recovered = run(service.prepare(**kwargs))
+    assert recovered["id"] == "20095192"
+    assert recovered["payment_status"] == "pending_confirmation"
+    assert bank.create_keys[0] == bank.create_keys[1]
+    assert bank.fill_attempts == 2
+    assert store.get_payment_draft("20095192").status == "pending_confirmation"
     events = store.list_audit_events(session_id="session-pay")
-    assert events[-1]["event_type"] == "PAYMENT_DRAFT_UPSTREAM_FAILED"
-    assert events[-1]["metadata"]["phase"] == "fill"
+    failure_event = next(
+        event for event in events
+        if event["event_type"] == "PAYMENT_DRAFT_UPSTREAM_FAILED"
+    )
+    assert failure_event["metadata"]["phase"] == "fill"
+    assert any(event["event_type"] == "PAYMENT_REVIEW_SHOWN" for event in events)
+    store.close()
+
+
+def test_nonretryable_fill_error_after_create_is_recoverable_with_same_key(monkeypatch):
+    from app.banking.http_adapter import BankingApiError
+
+    configure_payment(monkeypatch)
+
+    class RejectOnceFillBank(PaymentBank):
+        def __init__(self):
+            super().__init__()
+            self.create_keys = []
+            self.fill_attempts = 0
+
+        async def create_payment_draft(
+            self, client_id, *, doc_type, service_type, customer_creator_id, idempotency_key
+        ):
+            self.create_keys.append(idempotency_key)
+            return {"id": "20095192", "location": f"/api/v1/clients/{client_id}/documents/20095192"}
+
+        async def fill_payment_draft(self, client_id, document_id, *, attributes, is_favorite=None):
+            self.fill_attempts += 1
+            if self.fill_attempts == 1:
+                raise BankingApiError(
+                    400, "BANKING_VALIDATION_FAILED",
+                    "Банк отклонил заполнение документа.", retryable=False,
+                )
+            return await super().fill_payment_draft(
+                client_id, document_id, attributes=attributes, is_favorite=is_favorite
+            )
+
+    bank = RejectOnceFillBank()
+    store = create_store()
+    service = PaymentDraftPreparationService(bank, store)
+    kwargs = {
+        "client_id": CLIENT_ID,
+        "session_id": "session-pay",
+        "request_id": "req-fill-rejected",
+        "tool_call_id": "tool-fill-rejected-stable",
+        "validated_payment": payment_data(),
+    }
+
+    with pytest.raises(BankingApiError) as exc:
+        run(service.prepare(**kwargs))
+
+    assert exc.value.code == "PAYMENT_DRAFT_FILL_UNCONFIRMED"
+    assert exc.value.retryable is True
+    with pytest.raises(Exception):
+        store.get_payment_draft("20095192")
+
+    recovered = run(service.prepare(**kwargs))
+    assert recovered["id"] == "20095192"
+    assert bank.create_keys[0] == bank.create_keys[1]
+    assert bank.fill_attempts == 2
+    assert store.get_payment_draft("20095192").status == "pending_confirmation"
     store.close()
 
