@@ -237,8 +237,8 @@ function App() {
     setMessages(previous => [...previous, { id: `u-${Date.now()}`, role: "user", text: message }]);
     setBusy(true);
     try {
-      const explainCommand = /^(?:объясни(?:ть)?|расскажи|покажи)\s+(?:мне\s+)?последн(?:ее|ий)\s+(?:действие|шаг)\\??$/i.test(message)
-        || /^что\s+ты\s+сделал\\??$/i.test(message);
+      const explainCommand = /^(?:объясни(?:ть)?|расскажи|покажи)\s+(?:мне\s+)?последн(?:ее|ий)\s+(?:действие|шаг)\??$/i.test(message)
+        || /^что\s+ты\s+сделал\??$/i.test(message);
       const currentSession = await ensureSession();
       const scenario = parseWhatIfExpense(message, overview?.currency || "BYN");
       if (scenario) {
