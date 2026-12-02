@@ -321,6 +321,13 @@ async def chat(payload: ChatRequest, request: Request):
         agent_input
     )
 
+    # Allocate the workflow before recording its first audit events so that
+    # intent, clarification and tool events share one correlation identifier.
+    if agent_response.status is AgentStatus.NEEDS_CLARIFICATION or tool_action is not None:
+        workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
+        next_context = next_context.model_copy(update={"workflow_id": workflow_id})
+        agent_response = agent_response.model_copy(update={"workflow_id": workflow_id})
+
     if agent_response.intent is not None:
         store.append_audit_event(
             request_id=request_id,
@@ -353,9 +360,7 @@ async def chat(payload: ChatRequest, request: Request):
                 "required_field_count": len(agent_response.required_fields),
             },
         )
-        workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
-        next_context = next_context.model_copy(update={"workflow_id": workflow_id})
-        agent_response = agent_response.model_copy(update={"workflow_id": workflow_id})
+        workflow_id = next_context.workflow_id
         _ensure_session_workflow(
             store,
             workflow_id=workflow_id,
@@ -371,9 +376,7 @@ async def chat(payload: ChatRequest, request: Request):
         )
 
     if tool_action is not None and tool_action.tool_call is not None:
-        workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
-        next_context = next_context.model_copy(update={"workflow_id": workflow_id})
-        agent_response = agent_response.model_copy(update={"workflow_id": workflow_id})
+        workflow_id = next_context.workflow_id
         _ensure_session_workflow(
             store,
             workflow_id=workflow_id,
