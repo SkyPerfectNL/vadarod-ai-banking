@@ -121,11 +121,15 @@ def _tool_steps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return steps
 
 
-def _latest_response(events: list[dict[str, Any]]) -> dict[str, Any] | None:
-    latest_user = next(
+def _latest_user_event(events: list[dict[str, Any]]) -> dict[str, Any] | None:
+    return next(
         (event for event in events if event["event_type"] == "USER_MESSAGE_RECEIVED"),
         None,
     )
+
+
+def _latest_response(events: list[dict[str, Any]]) -> dict[str, Any] | None:
+    latest_user = _latest_user_event(events)
     if latest_user is None:
         return None
     request_id = latest_user.get("request_id")
@@ -137,6 +141,73 @@ def _latest_response(events: list[dict[str, Any]]) -> dict[str, Any] | None:
         ),
         None,
     )
+
+
+def _what_if_explanation(event: dict[str, Any]) -> dict[str, Any]:
+    metadata = event.get("metadata") or {}
+    currency = str(metadata.get("currency") or "BYN")
+    amount = str(metadata.get("additional_expense") or "—")
+    before = str(metadata.get("balance_before") or "—")
+    after = str(metadata.get("balance_after_scenario") or "—")
+    reserve = metadata.get("reserve_amount")
+    reserve_status = str(metadata.get("reserve_status") or "not_configured")
+    source = str(metadata.get("data_source") or "источник не указан")
+    source_count = 0
+
+    parameters = [
+        {"label": "Дополнительная трата", "value": f"{amount} {currency}"},
+        {"label": "Остаток до сценария", "value": f"{before} {currency}"},
+        {"label": "Остаток после сценария", "value": f"{after} {currency}"},
+    ]
+    if reserve is not None:
+        parameters.append({"label": "Минимальный резерв", "value": f"{reserve} {currency}"})
+
+    reserve_explanation = {
+        "below_reserve": "После траты остаток ниже заданного резерва.",
+        "at_or_above_reserve": "После траты остаток не ниже заданного резерва.",
+        "not_configured": "Минимальный резерв для сценария не задавался.",
+    }.get(reserve_status, "Порог резерва не определён.")
+
+    summary = (
+        f"Выполнена гипотетическая оценка дополнительной траты {amount} {currency}: "
+        f"остаток изменился с {before} {currency} до {after} {currency}. "
+        f"{reserve_explanation}"
+    )
+    safety_note = (
+        "Это сценарный расчёт, а не платёж. Банковские документы и реальный остаток не изменялись. "
+        f"Источник исходного остатка: {source}."
+        if metadata.get("banking_state_changed") is False
+        else "Сценарное событие не подтвердило отсутствие изменений банковского состояния; требуется проверка аудита."
+    )
+    return {
+        "assistant_message": f"{summary} {safety_note}",
+        "data": {
+            "type": "action_explanation",
+            "available": True,
+            "summary": summary,
+            "intent": "what_if_simulation",
+            "intent_label": "Моделирование What-if сценария",
+            "status": "completed",
+            "status_label": "Завершено",
+            "steps": [{
+                "step": 1,
+                "tool": "simulate_additional_expense",
+                "label": "Расчёт гипотетической траты",
+                "status": "success",
+                "result": f"Остаток после сценария: {after} {currency}",
+                "source_count": source_count,
+                "error_code": None,
+            }],
+            "parameters": parameters,
+            "sources": [],
+            "source_count": source_count,
+            "workflow_id": None,
+            "request_id": event.get("request_id"),
+            "safety_note": safety_note,
+            "data_source": source,
+        },
+        "request_id": event.get("request_id"),
+    }
 
 
 @router.get("/api/v1/activity/explain")
@@ -163,6 +234,18 @@ def explain_last_action(
         limit=300,
     )
     response_event = _latest_response(events)
+    latest_user = _latest_user_event(events)
+    what_if_event = next(
+        (event for event in events if event["event_type"] == "WHAT_IF_SCENARIO_CALCULATED"),
+        None,
+    )
+    if (
+        what_if_event is not None
+        and (latest_user is None or what_if_event.get("timestamp", "") > latest_user.get("timestamp", ""))
+        and (response_event is None or what_if_event.get("timestamp", "") > response_event.get("timestamp", ""))
+    ):
+        return _what_if_explanation(what_if_event)
+
     if response_event is None:
         message = "В этой сессии пока нет завершённого действия, которое можно объяснить."
         return {
