@@ -384,7 +384,7 @@ def test_created_draft_result_is_reviewable_but_not_submitted():
 
     final, cleared = orchestrator.continue_after_tool_result(_input("да", pending), result)
 
-    assert final.status is AgentStatus.AWAITING_CONFIRMATION
+    assert final.status is AgentStatus.DRAFT_REVIEW_REQUIRED
     assert final.data["type"] == "payment_draft"
     assert final.data["payment"]["id"] == "draft_123"
     assert final.data["payment"]["submitted"] is False
@@ -450,10 +450,49 @@ def test_retry_pending_cannot_be_bypassed_by_a_new_payment_intent():
     )
     _, retry_context = orchestrator.continue_after_tool_result(_input("да", pending), failure)
     blocked, _ = orchestrator.plan(_input("Подготовь новый платёж", retry_context))
-    assert blocked.status is AgentStatus.AWAITING_CONFIRMATION
+    assert blocked.status is AgentStatus.AWAITING_RECOVERY_DECISION
     assert blocked.required_fields == ["payment_retry"]
     assert all(action.action_type != "call_tool" for action in blocked.actions)
 
+
+
+def test_local_persistence_failure_keeps_attempt_recoverable():
+    orchestrator, _, context = _payment_confirmation_context()
+    response, pending = orchestrator.plan(_input("да", context))
+    call = response.actions[0].tool_call
+    failure = ToolResult(
+        tool_call_id=call.tool_call_id,
+        tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+        success=False,
+        error=ToolError(
+            code="PAYMENT_DRAFT_LOCAL_PERSIST_FAILED",
+            message="Локальное сохранение не удалось.",
+            retryable=True,
+        ),
+    )
+
+    failed, retry_context = orchestrator.continue_after_tool_result(
+        _input("да", pending), failure
+    )
+
+    assert failed.status is AgentStatus.FAILED
+    assert retry_context.payment_retry_pending is True
+    assert retry_context.payment_attempt_id == context.payment_attempt_id
+    assert "локально" in failed.assistant_message.casefold()
+
+    declined, still_locked = orchestrator.plan(_input("нет", retry_context))
+    assert declined.status is AgentStatus.AWAITING_RECOVERY_DECISION
+    assert still_locked.payment_retry_pending is True
+    assert still_locked.payment_attempt_id == context.payment_attempt_id
+    assert "не отменяет" in declined.assistant_message.casefold()
+
+    blocked, blocked_context = orchestrator.plan(
+        _input("Подготовь новый платёж", still_locked)
+    )
+    assert blocked.status is AgentStatus.AWAITING_RECOVERY_DECISION
+    assert blocked_context.payment_retry_pending is True
+    assert blocked_context.payment_attempt_id == context.payment_attempt_id
+    assert all(action.action_type != "call_tool" for action in blocked.actions)
 
 def test_negative_payment_amount_requests_correction_before_search() -> None:
     orchestrator = AgentOrchestrator()
