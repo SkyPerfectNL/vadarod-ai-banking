@@ -38,6 +38,8 @@ class AgentStatus(str, Enum):
     PROCESSING = "processing"
     NEEDS_CLARIFICATION = "needs_clarification"
     AWAITING_CONFIRMATION = "awaiting_confirmation"
+    AWAITING_RECOVERY_DECISION = "awaiting_recovery_decision"
+    DRAFT_REVIEW_REQUIRED = "draft_review_required"
     COMPLETED = "completed"
     FAILED = "failed"
 
