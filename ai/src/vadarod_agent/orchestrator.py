@@ -165,6 +165,7 @@ _BANKING_INTENTS = frozenset(
         AgentIntent.PREPARE_REPEAT_PAYMENT,
         AgentIntent.PREPARE_NEW_PAYMENT,
         AgentIntent.FINANCIAL_FORECAST,
+        AgentIntent.WHAT_IF_SIMULATION,
         AgentIntent.EXPLAIN_LAST_ACTION,
         AgentIntent.PAYMENT_SUBMISSION_REQUEST,
         AgentIntent.UNSAFE_BANKING_REQUEST,
@@ -187,7 +188,7 @@ _CARD_NUMBER_PATTERN = re.compile(
 )
 _NEGATIVE_MONEY_PATTERN = re.compile(
     r"(?<![\w/])-\s*(?:\d{1,3}(?:[ \u00a0]\d{3})+|\d+)(?:[,.]\d{1,2})?\s*"
-    r"(?:BYN|EUR|USD|белорусск\w*\s+руб\w*|евро|доллар\w*|руб\w*\.?)",
+    r"(?:BYN|EUR|USD|RUB|белорусск\w*\s+руб\w*|российск\w*\s+руб\w*|евро|доллар\w*|руб\w*\.?)",
     re.IGNORECASE,
 )
 
@@ -371,7 +372,7 @@ class AgentOrchestrator:
         slots = context.collected_slots
 
         if (
-            intent in {AgentIntent.SEARCH_TRANSACTION, AgentIntent.PREPARE_NEW_PAYMENT}
+            intent in {AgentIntent.SEARCH_TRANSACTION, AgentIntent.PREPARE_NEW_PAYMENT, AgentIntent.WHAT_IF_SIMULATION}
             and _NEGATIVE_MONEY_PATTERN.search(payload.message)
         ):
             corrected_slots = slots.model_copy(update={"amount": None, "currency": None})
@@ -380,7 +381,11 @@ class AgentOrchestrator:
                 payload,
                 context,
                 intent,
-                "Сумма должна быть положительной. Укажите корректную сумму и валюту, например «500 BYN».",
+                (
+                    "Сумма траты не может быть отрицательной. Укажите положительную сумму и валюту, например «500 BYN»."
+                    if intent is AgentIntent.WHAT_IF_SIMULATION
+                    else "Сумма должна быть положительной. Укажите корректную сумму и валюту, например «500 BYN»."
+                ),
                 "amount",
             )
 
@@ -416,7 +421,10 @@ class AgentOrchestrator:
                     "В какой валюте указана сумма?",
                     "currency",
                 )
-            filters = slots.model_dump(exclude_none=True)
+            filters = slots.model_dump(
+                exclude_none=True,
+                exclude={"reserve_amount", "reserve_currency", "amount_ambiguous", "no_additional_expense"},
+            )
             if "amount" in filters:
                 filters["amount"] = str(filters["amount"])
             if slots.period:
@@ -450,7 +458,10 @@ class AgentOrchestrator:
                     "Кому был адресован исходный платёж?",
                     "counterparty",
                 )
-            filters = slots.model_dump(exclude_none=True)
+            filters = slots.model_dump(
+                exclude_none=True,
+                exclude={"reserve_amount", "reserve_currency", "amount_ambiguous", "no_additional_expense"},
+            )
             if "amount" in filters:
                 filters["amount"] = str(filters["amount"])
             return self._tool_response(
@@ -525,6 +536,48 @@ class AgentOrchestrator:
                 }
             )
             return self._payment_confirmation_response(payload, context, question)
+
+        if intent is AgentIntent.WHAT_IF_SIMULATION:
+            if slots.amount_ambiguous:
+                return self._clarification(
+                    payload, context, intent,
+                    "В запросе указано несколько возможных сумм. Укажите одну общую дополнительную трату и её валюту.",
+                    "amount",
+                )
+            if slots.no_additional_expense is not True and slots.amount is None:
+                return self._clarification(
+                    payload, context, intent,
+                    "Какую одну дополнительную сумму проверить? Например: «500 BYN».",
+                    "amount",
+                )
+            if slots.currency is None:
+                return self._clarification(
+                    payload, context, intent,
+                    "Уточните валюту сценария: BYN, EUR, USD или RUB. Неоднозначные «рубли» не буду трактовать автоматически.",
+                    "currency",
+                )
+            if (
+                slots.reserve_amount is not None
+                and slots.reserve_currency is not None
+                and slots.reserve_currency != slots.currency
+            ):
+                return self._reply(
+                    payload, context, intent, AgentStatus.FAILED,
+                    "Валюта дополнительной траты и минимального резерва различается. Конвертация не выполняется; сценарий не рассчитан.",
+                )
+            arguments = {
+                "additional_expense": (
+                    "0.00" if slots.no_additional_expense is True else str(slots.amount)
+                ),
+                "currency": slots.currency,
+            }
+            if slots.reserve_amount is not None:
+                arguments["reserve_amount"] = str(slots.reserve_amount)
+            return self._tool_response(
+                payload, context, intent, ToolName.SIMULATE_WHAT_IF,
+                arguments,
+                "Проверяю гипотетический сценарий. Банковские документы и фактический остаток не изменяются.",
+            )
 
         if intent is AgentIntent.PAYMENT_SUBMISSION_REQUEST:
             return self._reply(

@@ -16,7 +16,7 @@ from app.core.errors import BackendError, ErrorEnvelope
 from app.core.request_id import RequestIdMiddleware, get_request_id
 from app.core.identity import assert_client_id_claim, get_authenticated_client_id, require_resource_owner
 from vadarod_agent import AgentContext, AgentInput, AgentOrchestrator
-from vadarod_agent.models import AgentIntent, AgentStatus
+from vadarod_agent.models import AgentIntent, AgentStatus, ToolError, ToolName, ToolResult
 
 from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter
 from app.banking.http_adapter import BankingApiError, BankingMockHttpAdapter
@@ -903,14 +903,54 @@ async def chat(payload: ChatRequest, request: Request):
                     "step": step + 1,
                 },
             )
-            result = await request.app.state.tool_executor.execute(
-                tool_call,
-                intent=current_response.intent,
-                client_id=authenticated_client_id,
-                session_id=payload.session_id,
-                request_id=request_id,
-                payment_authorized=payment_authorized,
-            )
+            if tool_call.tool_name is ToolName.SIMULATE_WHAT_IF:
+                try:
+                    simulation = await simulate_additional_expense(
+                        WhatIfScenarioRequest(
+                            session_id=payload.session_id,
+                            additional_expense=tool_call.arguments["additional_expense"],
+                            currency=tool_call.arguments["currency"],
+                            reserve_amount=tool_call.arguments.get("reserve_amount"),
+                        ),
+                        request,
+                    )
+                    result = ToolResult(
+                        tool_call_id=tool_call.tool_call_id,
+                        tool_name=tool_call.tool_name,
+                        success=True,
+                        data=simulation,
+                    )
+                except BackendError as exc:
+                    result = ToolResult(
+                        tool_call_id=tool_call.tool_call_id,
+                        tool_name=tool_call.tool_name,
+                        success=False,
+                        error=ToolError(
+                            code=exc.code,
+                            message=exc.message,
+                            retryable=exc.retryable,
+                        ),
+                    )
+                except Exception:
+                    result = ToolResult(
+                        tool_call_id=tool_call.tool_call_id,
+                        tool_name=tool_call.tool_name,
+                        success=False,
+                        error=ToolError(
+                            code="WHAT_IF_EXECUTION_FAILED",
+                            message="Не удалось рассчитать сценарий. Банковские данные не изменялись.",
+                            retryable=True,
+                        ),
+                    )
+            else:
+                result = await request.app.state.tool_executor.execute(
+                    tool_call,
+                    intent=current_response.intent,
+                    client_id=authenticated_client_id,
+                    session_id=payload.session_id,
+                    request_id=request_id,
+                    payment_authorized=payment_authorized,
+                )
             executed_tool_refs.append(result.tool_call_id)
             result_refs.extend(result.source_ids)
 
@@ -946,7 +986,47 @@ async def chat(payload: ChatRequest, request: Request):
                 },
             )
 
-            if current_response.intent is AgentIntent.FINANCIAL_FORECAST:
+            if current_response.intent is AgentIntent.WHAT_IF_SIMULATION:
+                if result.success:
+                    simulation = result.data or {}
+                    expense = Decimal(str(simulation.get("additional_expense", "0")))
+                    currency = str(simulation.get("currency", ""))
+                    balance_after = str(simulation.get("balance_after_scenario", ""))
+                    if expense == 0:
+                        assistant_message = (
+                            f"Дополнительная трата не производится. Остаток останется {balance_after} {currency}."
+                        )
+                    else:
+                        assistant_message = (
+                            f"Сценарий рассчитан: после дополнительной траты {expense:.2f} {currency} "
+                            f"остаток составит {balance_after} {currency}."
+                        )
+                    reserve_status = simulation.get("reserve_status")
+                    if reserve_status == "below_reserve":
+                        assistant_message += " Остаток окажется ниже заданного резерва."
+                    elif reserve_status == "at_or_above_reserve":
+                        assistant_message += " Заданный резерв сохраняется."
+                    assistant_message += " Это гипотеза: фактический остаток и банковские документы не изменяются."
+                    current_response = current_response.model_copy(
+                        update={
+                            "status": AgentStatus.COMPLETED,
+                            "assistant_message": assistant_message,
+                            "data": simulation,
+                            "source_ids": [],
+                        }
+                    )
+                else:
+                    current_response = current_response.model_copy(
+                        update={
+                            "status": AgentStatus.FAILED,
+                            "assistant_message": result.error.message,
+                            "data": None,
+                        }
+                    )
+                current_context = current_context.model_copy(
+                    update={"pending_tool_call_id": None, "pending_tool_name": None}
+                )
+            elif current_response.intent is AgentIntent.FINANCIAL_FORECAST:
                 continuation_input = agent_input.model_copy(
                     update={"context": current_context}
                 )

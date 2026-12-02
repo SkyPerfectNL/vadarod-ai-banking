@@ -7,6 +7,7 @@ import httpx
 
 from app.banking.demo_adapter import DemoBankingAdapter
 from app.main import app
+from vadarod_agent import AgentOrchestrator
 
 
 CLIENT_ID = "2000000021"
@@ -189,3 +190,75 @@ def test_what_if_accepts_zero_expense_for_negated_scenario():
     events = app.state.store.list_audit_events(session_id=session_id)
     event = next(item for item in events if item["event_type"] == "WHAT_IF_SCENARIO_CALCULATED")
     assert event["metadata"]["scenario_type"] == "no_additional_expense"
+
+
+
+def test_chat_routes_natural_language_what_if_through_orchestrator():
+    original_adapter = app.state.banking_adapter
+    original_orchestrator = app.state.orchestrator
+    app.state.banking_adapter = DemoBankingAdapter()
+    app.state.orchestrator = AgentOrchestrator()
+    session_id = _session()
+    try:
+        response = client.post(
+            "/api/v1/chat/messages",
+            json={
+                "session_id": session_id,
+                "client_id": CLIENT_ID,
+                "message": "Что будет, если потрачу 20000 BYN, резерв 5000 BYN?",
+            },
+        )
+    finally:
+        app.state.banking_adapter = original_adapter
+        app.state.orchestrator = original_orchestrator
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "completed"
+    assert body["data"]["type"] == "what_if_simulation"
+    assert body["data"]["balance_before"] == "36750.00"
+    assert body["data"]["balance_after_scenario"] == "16750.00"
+    assert body["data"]["banking_state_changed"] is False
+    assert "не изменяются" in body["assistant_message"]
+
+    events = app.state.store.list_audit_events(session_id=session_id)
+    what_if_event = next(
+        item for item in events if item["event_type"] == "WHAT_IF_SCENARIO_CALCULATED"
+    )
+    tool_event = next(
+        item for item in events if item["event_type"] == "TOOL_EXECUTED"
+    )
+    assert what_if_event["metadata"]["banking_state_changed"] is False
+    assert tool_event["outcome"] == "success"
+    assert tool_event["metadata"]["tool_name"] == "simulate_what_if"
+
+
+def test_chat_what_if_backend_error_is_not_reported_as_success():
+    original_adapter = app.state.banking_adapter
+    original_orchestrator = app.state.orchestrator
+    app.state.banking_adapter = DemoBankingAdapter()
+    app.state.orchestrator = AgentOrchestrator()
+    session_id = _session()
+    try:
+        response = client.post(
+            "/api/v1/chat/messages",
+            json={
+                "session_id": session_id,
+                "client_id": CLIENT_ID,
+                "message": "Что будет, если потрачу 500 USD?",
+            },
+        )
+    finally:
+        app.state.banking_adapter = original_adapter
+        app.state.orchestrator = original_orchestrator
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "failed"
+    assert body["data"] is None
+    assert "Конвертация не выполняется" in body["assistant_message"]
+    events = app.state.store.list_audit_events(session_id=session_id)
+    tool_event = next(
+        item for item in events if item["event_type"] == "TOOL_EXECUTED"
+    )
+    assert tool_event["outcome"] == "failed"

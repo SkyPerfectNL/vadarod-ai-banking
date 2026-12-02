@@ -11,7 +11,7 @@ _AMOUNT_PATTERN = re.compile(
     r"(?<![\w/-])"
     r"(?P<amount>\d{1,3}(?:[ \u00a0]\d{3})+(?:[,.]\d{1,2})?|\d+(?:[,.]\d{1,2})?)"
     r"\s*"
-    r"(?P<currency>BYN|EUR|USD|€|\$|белорусск\w*\s+руб\w*|евро|доллар\w*|руб\w*\.?)"
+    r"(?P<currency>BYN|EUR|USD|RUB|€|\$|белорусск\w*\s+руб\w*|российск\w*\s+руб\w*|евро|доллар\w*|руб\w*\.?)"
     r"(?!\w)",
     re.IGNORECASE,
 )
@@ -26,9 +26,10 @@ _CURRENCY_ALIASES = {
     "евро": "EUR",
     "usd": "USD",
     "$": "USD",
+    "rub": "RUB",
 }
 _CURRENCY_PATTERN = re.compile(
-    r"(?<![A-Z])(?P<currency>BYN|EUR|USD|€|\$|евро|доллар\w*|"
+    r"(?<![A-Z])(?P<currency>BYN|EUR|USD|RUB|€|\$|евро|доллар\w*|российск\w*\s+руб\w*|"
     r"белорусск\w*\s+руб\w*)(?![A-Z])",
     re.IGNORECASE,
 )
@@ -102,6 +103,50 @@ _PURPOSE_PATTERN = re.compile(
     r"\bназначени\w*(?:\s+платежа)?\s*[:：]?\s*(?P<purpose>[^,.;!?]+)",
     re.IGNORECASE,
 )
+_SCENARIO_NUMBER = r"(?:\d{1,3}(?:[ \u00a0]\d{3})+|\d+)(?:[,.]\d{1,2})?"
+_SCENARIO_CURRENCY = r"(?:BYN|EUR|USD|RUB|€|\$|белорусск\w*\s+руб\w*|российск\w*\s+руб\w*|евро|доллар\w*|руб\w*\.?)"
+_SCENARIO_EXPENSE_PATTERN = re.compile(
+    r"\b(?:потрат[а-яё]*|потрач[а-яё]*|трат[а-яё]*|трач[а-яё]*|расход[а-яё]*|спис[а-яё]*|добав[а-яё]*)\b\s+(?:ещ[а-яё]*\s+)?(?P<sign>-?)\s*(?P<amount>"
+    + _SCENARIO_NUMBER
+    + r")(?:\s*(?P<currency>" + _SCENARIO_CURRENCY + r"))?",
+    re.IGNORECASE,
+)
+_SCENARIO_RESERVE_PATTERN = re.compile(
+    r"(?:резерв|минимальн[а-яё]*\s+остаток)\s*(?:не\s+ниже|в\s+размере|:)?\s*(?P<sign>-?)\s*(?P<amount>"
+    + _SCENARIO_NUMBER
+    + r")(?:\s*(?P<currency>" + _SCENARIO_CURRENCY + r"))?",
+    re.IGNORECASE,
+)
+_SCENARIO_QUESTION_PATTERN = re.compile(
+    r"\b(?:что будет|что произойдет|что изменится|если|при сценарии|смогу ли|хватит ли)\b",
+    re.IGNORECASE,
+)
+_SCENARIO_VERB_PATTERN = re.compile(
+    r"\b(?:потрат[а-яё]*|потрач[а-яё]*|трат[а-яё]*|трач[а-яё]*|расход[а-яё]*|спис[а-яё]*|добав[а-яё]*)\b",
+    re.IGNORECASE,
+)
+_SCENARIO_NEGATION_PATTERN = re.compile(
+    r"\bне\s+(?:(?:будем|станем|планируем|собираемся)\s+)?(?:потрат[а-яё]*|потрач[а-яё]*|трат[а-яё]*|трач[а-яё]*|расход[а-яё]*|спис[а-яё]*)\b",
+    re.IGNORECASE,
+)
+
+
+def _scenario_currency(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    value = raw.casefold().strip()
+    if value.startswith("белорусск"):
+        return "BYN"
+    if value.startswith("российск"):
+        return "RUB"
+    if value.startswith("доллар"):
+        return "USD"
+    return _CURRENCY_ALIASES.get(value)
+
+
+def _scenario_decimal(raw: str) -> Decimal:
+    return Decimal(raw.replace(" ", "").replace("\u00a0", "").replace(",", "."))
+
 
 
 class SlotExtractor:
@@ -138,6 +183,8 @@ class SlotExtractor:
                 currency = "BYN"
             elif currency is None and raw_currency.startswith("доллар"):
                 currency = "USD"
+            elif currency is None and raw_currency.startswith("российск"):
+                currency = "RUB"
 
         normalized_message = message.casefold().replace("ё", "е")
         period = self._extract_first(message, _PERIOD_PATTERNS)
@@ -161,6 +208,47 @@ class SlotExtractor:
         iban_match = _IBAN_PATTERN.search(message)
         purpose_match = _PURPOSE_PATTERN.search(message)
 
+        scenario_context = bool(
+            _SCENARIO_QUESTION_PATTERN.search(normalized_message)
+            and _SCENARIO_VERB_PATTERN.search(normalized_message)
+        )
+        reserve_match = _SCENARIO_RESERVE_PATTERN.search(message) if scenario_context else None
+        expense_matches = list(_SCENARIO_EXPENSE_PATTERN.finditer(message)) if scenario_context else []
+        scenario_reserve_amount = None
+        scenario_reserve_currency = None
+        if reserve_match and not reserve_match.group("sign"):
+            scenario_reserve_amount = _scenario_decimal(reserve_match.group("amount"))
+            scenario_reserve_currency = _scenario_currency(reserve_match.group("currency"))
+
+        no_additional_expense = (
+            True if scenario_context and _SCENARIO_NEGATION_PATTERN.search(normalized_message) else None
+        )
+        amount_ambiguous = None
+        if scenario_context:
+            reserve_span = reserve_match.span() if reserve_match else None
+            monetary_matches = [
+                match for match in _AMOUNT_PATTERN.finditer(message)
+                if reserve_span is None or not (
+                    match.start() < reserve_span[1] and match.end() > reserve_span[0]
+                )
+            ]
+            amount_ambiguous = len(expense_matches) > 1 or len(monetary_matches) > 1
+            if expense_matches and not amount_ambiguous and not no_additional_expense:
+                expense_match = expense_matches[0]
+                if not expense_match.group("sign"):
+                    amount = _scenario_decimal(expense_match.group("amount"))
+                    currency = _scenario_currency(expense_match.group("currency"))
+            elif no_additional_expense:
+                amount = None
+                currency = next(
+                    (_scenario_currency(match.group("currency")) for match in expense_matches
+                     if match.group("currency")),
+                    None,
+                )
+            if amount_ambiguous:
+                amount = None
+                currency = None
+
         return AgentSlots(
             counterparty=counterparty,
             exclude_counterparty=exclude_counterparty,
@@ -174,6 +262,10 @@ class SlotExtractor:
             ),
             purpose=purpose_match.group("purpose").strip() if purpose_match else None,
             latest_only=True if _LATEST_PATTERN.search(normalized_message) else None,
+            reserve_amount=scenario_reserve_amount,
+            reserve_currency=scenario_reserve_currency,
+            amount_ambiguous=amount_ambiguous,
+            no_additional_expense=no_additional_expense,
         )
 
     @staticmethod

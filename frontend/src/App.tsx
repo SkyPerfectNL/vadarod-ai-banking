@@ -67,60 +67,6 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
-function parseWhatIfExpense(
-  message: string,
-  defaultCurrency: string,
-): { amount: string; currency: string; reserve: string | null } | null {
-  // JavaScript's \w is ASCII-only. Russian verb endings need explicit Cyrillic ranges.
-  const expenseVerb = "(?:потрат[а-яё]*|трат[а-яё]*|расход[а-яё]*|спис[а-яё]*|добав[а-яё]*)";
-  const isScenarioQuestion = /(?:что будет|если|что изменится|смогу ли|хватит ли)/i.test(message)
-    && new RegExp(expenseVerb, "i").test(message);
-  const isNegated = new RegExp("(?:^|[^а-яё])не\\s+(?:(?:будем|станем|планируем|собираемся)\\s+)?" + expenseVerb, "i").test(message);
-  const hasAmbiguousRuble = /(?:^|[^а-яё])руб[а-яё]*/i.test(message)
-    && !/(?:BYN|EUR|USD|RUB|белорусск[а-яё]*|российск[а-яё]*)/i.test(message);
-  if (!isScenarioQuestion || hasAmbiguousRuble) return null;
-
-  const match = new RegExp(
-    expenseVerb + "\\s+(?:ещ[а-яё]*\\s+)?(?<amount>\\d[\\d \u00a0]*(?:[,.]\\d{1,2})?)\\s*" +
-    "(?<currency>BYN|EUR|USD|RUB|белорусск[а-яё]*\\s+руб[а-яё]*|российск[а-яё]*\\s+руб[а-яё]*|евро|доллар[а-яё]*)?",
-    "i",
-  ).exec(message);
-  if (!match?.groups?.amount) return null;
-
-  const amount = match.groups.amount.replace(/[ \u00a0]/g, "").replace(",", ".");
-  if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isFinite(Number(amount)) || Number(amount) < 0 || (Number(amount) === 0 && !isNegated)) {
-    return null;
-  }
-
-  const rawCurrency = (match.groups.currency || defaultCurrency).toUpperCase();
-  let currency = rawCurrency;
-  if (rawCurrency.startsWith("БЕЛОРУССК")) currency = "BYN";
-  else if (rawCurrency.startsWith("РОССИЙСК")) currency = "RUB";
-  else if (rawCurrency === "ЕВРО") currency = "EUR";
-  else if (rawCurrency.startsWith("ДОЛЛАР")) currency = "USD";
-
-  const reserveMatch = /(?:резерв|минимальный остаток)\s*(?:не ниже|в размере|:)?\s*(?<reserve>\d[\d \u00a0]*(?:[,.]\d{1,2})?)\s*(?<reserveCurrency>BYN|EUR|USD|RUB|белорусск[а-яё]*\s+руб[а-яё]*|российск[а-яё]*\s+руб[а-яё]*|евро|доллар[а-яё]*)?/i.exec(message);
-  const reserve = reserveMatch?.groups?.reserve
-    ? reserveMatch.groups.reserve.replace(/[ \u00a0]/g, "").replace(",", ".")
-    : null;
-  const rawReserveCurrency = reserveMatch?.groups?.reserveCurrency?.toUpperCase();
-  const reserveCurrency = rawReserveCurrency?.startsWith("БЕЛОРУССК")
-    ? "BYN"
-    : rawReserveCurrency?.startsWith("РОССИЙСК")
-      ? "RUB"
-      : rawReserveCurrency === "ЕВРО"
-        ? "EUR"
-        : rawReserveCurrency?.startsWith("ДОЛЛАР")
-          ? "USD"
-          : rawReserveCurrency;
-  if (
-    (reserve !== null && (!/^\d+(?:\.\d{1,2})?$/.test(reserve) || !Number.isFinite(Number(reserve))))
-    || (reserveCurrency !== undefined && reserveCurrency !== currency)
-  ) {
-    return null;
-  }
-  return { amount: isNegated ? "0.00" : amount, currency, reserve };
-}
 
 function recoveryHint(message: string): string {
   const normalized = message.toLowerCase();
@@ -262,31 +208,6 @@ function App() {
       const explainCommand = /^(?:объясни(?:ть)?|расскажи|покажи)\s+(?:мне\s+)?последн(?:ее|ий)\s+(?:действие|шаг)\??$/i.test(message)
         || /^что\s+ты\s+сделал\??$/i.test(message);
       const currentSession = await ensureSession();
-      const scenario = parseWhatIfExpense(message, overview?.currency || "BYN");
-      if (scenario) {
-        const simulation = await api<WhatIfResult>("/api/v1/simulations/what-if", {
-          method: "POST",
-          body: JSON.stringify({
-            session_id: currentSession,
-            additional_expense: scenario.amount,
-            currency: scenario.currency,
-            reserve_amount: scenario.reserve,
-          }),
-        });
-        const responseText = (
-          "" +
-          (Number(simulation.additional_expense) === 0
-            ? "Дополнительная трата не производится. "
-            : `После дополнительной траты ${formatMoney(simulation.additional_expense, simulation.currency)} `) +
-          `Остаток ${Number(simulation.additional_expense) === 0 ? "останется" : "составит"} ${formatMoney(simulation.balance_after_scenario, simulation.currency, true)}. ` +
-          "Это сценарная оценка. Фактический остаток и банковские документы не изменяются."
-        );
-        setMessages(previous => [...previous, {
-          id: `a-${Date.now()}`, role: "assistant",
-          text: responseText, status: "completed", data: simulation,
-        }]);
-        return;
-      }
       const asksForecast = /прогноз|спрогнозируй|оценк[ауы]\s+остатка/i.test(message);
       if (asksForecast) {
         const numericDays = /на\s+(7|14|30)\s*(?:дн(?:ей|я)?)/i.exec(message);

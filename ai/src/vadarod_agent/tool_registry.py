@@ -113,6 +113,13 @@ _DEFAULT_SPECS = (
         frozenset({"client_id", "document_id", "attributes"}),
     ),
     ToolSpec(
+        ToolName.SIMULATE_WHAT_IF,
+        "Calculate a hypothetical additional expense without changing banking state.",
+        frozenset({AgentIntent.WHAT_IF_SIMULATION}),
+        frozenset({"additional_expense", "currency"}),
+        frozenset({"reserve_amount"}),
+    ),
+    ToolSpec(
         ToolName.GET_DOCUMENT_STATUS,
         "Read the status of an existing document.",
         frozenset(
@@ -187,6 +194,18 @@ class ToolRegistry:
             self._require_text(arguments["document_id"], "document_id")
         elif name is ToolName.GET_ACCOUNT_BALANCE:
             self._require_text(arguments["account_id"], "account_id")
+        elif name is ToolName.SIMULATE_WHAT_IF:
+            try:
+                expense = Decimal(str(arguments["additional_expense"]))
+                reserve = Decimal(str(arguments["reserve_amount"])) if arguments.get("reserve_amount") is not None else None
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise ToolRegistryError("What-if amounts must be valid decimals") from exc
+            if not expense.is_finite() or expense < 0:
+                raise ToolRegistryError("additional_expense must be non-negative")
+            if reserve is not None and (not reserve.is_finite() or reserve < 0):
+                raise ToolRegistryError("reserve_amount must be non-negative")
+            if not isinstance(arguments["currency"], str) or arguments["currency"] not in {"BYN", "EUR", "USD", "RUB"}:
+                raise ToolRegistryError("currency is not supported for What-if")
 
         return ToolCall(tool_name=name, arguments=arguments)
 
