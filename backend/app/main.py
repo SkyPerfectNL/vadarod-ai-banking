@@ -434,7 +434,7 @@ async def simulate_additional_expense(
 
     data_source = (
         "Хакатон.rar"
-        if getattr(request.app.state, "demo_mode", False)
+        if isinstance(adapter, DemoBankingAdapter)
         else "подключённый банковский API"
     )
     assumptions = [
