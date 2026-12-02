@@ -7,110 +7,89 @@ from app.banking.demo_adapter import DemoBankingAdapter
 from app.agent.tool_executor import ToolExecutor
 from vadarod_agent.models import AgentIntent, ToolCall, ToolName
 
-
-def test_demo_adapter_returns_only_masked_account_identifiers():
-    accounts = asyncio.run(DemoBankingAdapter().list_accounts("100200300"))
-    assert accounts == [{"accountNumber": "BY**...4821", "accountSuffix": "4821", "clientId": 100200300}]
-    assert "BY11VADR00000000000000004821" not in str(accounts)
+DEFAULT_CLIENT = "2000000021"
 
 
-def test_demo_adapter_rejects_foreign_client_scope():
-    with pytest.raises(PermissionError):
-        asyncio.run(DemoBankingAdapter().list_accounts("999999999"))
-
-
-def test_demo_forecast_fixtures_have_explicit_verified_direction():
-    records = asyncio.run(DemoBankingAdapter().search_documents(
-        "100200300", {"dateFrom": "2026-12-02", "dateTo": "2026-12-31", "account": "4821"}
-    ))
-    assert len(records) == 7
-    assert all(record["direction"] in {"inflow", "outflow"} for record in records)
-    assert all(type(record["included_in_forecast"]) is bool for record in records)
-
-
-def test_tool_executor_preserves_only_validated_forecast_metadata():
-    executor = ToolExecutor(DemoBankingAdapter())
-    call = ToolCall(tool_name=ToolName.SEARCH_DOCUMENTS, arguments={
-        "client_id": "100200300",
-        "filters": {"dateFrom": "2026-12-02", "dateTo": "2026-12-31", "account": "4821"},
-    })
-    result = asyncio.run(executor.execute(call, intent=AgentIntent.FINANCIAL_FORECAST, client_id="100200300"))
-    assert result.success
-    item = result.data["items"][0]
-    assert item["direction"] in {"inflow", "outflow"}
-    assert type(item["included_in_forecast"]) is bool
-
-
-def test_demo_http_api_runs_forecast_and_repeat_preview_end_to_end():
-    import httpx
-
-    from app.main import app
-
-    old_resolver = getattr(app.state, "client_identity_resolver", None)
-    old_adapter = app.state.banking_adapter
-    old_executor = app.state.tool_executor
+def test_demo_adapter_uses_hackathon_archive_client_and_account_data():
     adapter = DemoBankingAdapter()
-    app.state.client_identity_resolver = lambda request: "100200300"
-    app.state.banking_adapter = adapter
-    app.state.tool_executor = ToolExecutor(adapter)
+    profile = asyncio.run(adapter.get_client_profile(DEFAULT_CLIENT))
+    accounts = asyncio.run(adapter.list_accounts(DEFAULT_CLIENT))
+    balance = asyncio.run(adapter.get_account_balance(DEFAULT_CLIENT, "0011"))
+    assert profile["client_id"] == DEFAULT_CLIENT
+    assert profile["name"] == "Индивидуальный предприниматель Петров Петр Сергеевич"
+    assert profile["accounts_count"] == 1
+    assert accounts == [{"accountNumber": "BY**...0011", "accountSuffix": "0011", "clientId": 2000000021}]
+    assert balance["balance"] == "36750.00"
+    assert balance["currency"]["alphaCode"] == "BYN"
 
-    async def exercise_api():
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
-            base_url="http://testserver",
-        ) as client:
-            session_response = await client.post(
-                "/api/v1/chat/sessions",
-                json={"client_id": "100200300"},
-            )
-            assert session_response.status_code == 201
-            forecast_session = session_response.json()["session_id"]
 
-            forecast = await client.post(
-                "/api/v1/chat/messages",
-                json={
-                    "session_id": forecast_session,
-                    "client_id": "100200300",
-                    "message": "Хватит ли денег на основном счёте до конца этого месяца?",
-                },
-            )
-            assert forecast.status_code == 200
-            forecast_body = forecast.json()
-            assert forecast_body["status"] == "completed", forecast_body
-            assert forecast_body["data"]["type"] == "financial_forecast"
-            assert forecast_body["data"]["projected_balance"] == "143900.80"
-            assert len(forecast_body["data"]["source_documents"]) == 7
+def test_demo_adapter_returns_only_counterparties_linked_to_active_client():
+    parties = asyncio.run(DemoBankingAdapter().search_counterparties(DEFAULT_CLIENT, "Эпсилон"))
+    assert len(parties) == 1
+    assert parties[0]["counterparty_id"] == "CP-005"
+    assert parties[0]["name"] == "ООО Эпсилон"
+    assert parties[0]["account_masked"].endswith("0000")
+    assert "BY97BPSB30121962750139370000" not in str(parties)
 
-            repeat_session_response = await client.post(
-                "/api/v1/chat/sessions",
-                json={"client_id": "100200300"},
-            )
-            repeat_session = repeat_session_response.json()["session_id"]
-            repeat = await client.post(
-                "/api/v1/chat/messages",
-                json={
-                    "session_id": repeat_session,
-                    "client_id": "100200300",
-                    "message": "Подготовь повторный платёж поставщику Северный поток",
-                },
-            )
-            assert repeat.status_code == 200
-            repeat_body = repeat.json()
-            assert repeat_body["status"] == "completed", repeat_body
-            assert repeat_body["data"]["type"] == "payment_draft_preview"
-            assert repeat_body["data"]["source_document"]["id"] == "D-02841"
-            assert repeat_body["data"]["submitted"] is False
-            assert "не отправлялся" in repeat_body["assistant_message"]
 
-    try:
-        asyncio.run(exercise_api())
-    finally:
-        app.state.banking_adapter = old_adapter
-        app.state.tool_executor = old_executor
-        if old_resolver is None:
-            try:
-                delattr(app.state, "client_identity_resolver")
-            except AttributeError:
-                pass
-        else:
-            app.state.client_identity_resolver = old_resolver
+def test_demo_adapter_searches_real_archive_documents_and_statuses():
+    adapter = DemoBankingAdapter()
+    documents = asyncio.run(adapter.search_documents(
+        DEFAULT_CLIENT, {"dateFrom": "2026-11-01", "dateTo": "2026-11-30", "counterparty": "Эпсилон"}
+    ))
+    assert [item["id"] for item in documents] == ["20095201", "20095200"]
+    assert documents[0]["amount"] == "3120.75"
+    assert documents[0]["currency"] == "BYN"
+    assert documents[0]["status"]["name"] == "Исполнен"
+    assert "direction" not in documents[0]
+    assert "included_in_forecast" not in documents[0]
+    detail = asyncio.run(adapter.get_document(DEFAULT_CLIENT, "20095201"))
+    status = asyncio.run(adapter.get_document_status(DEFAULT_CLIENT, "20095201"))
+    assert detail["counterparty_name"] == "ООО Эпсилон"
+    assert status["status"]["id"] == 17041
+
+
+def test_demo_adapter_rejects_cross_client_access():
+    with pytest.raises(PermissionError):
+        asyncio.run(DemoBankingAdapter().list_accounts("2000000030"))
+
+
+def test_demo_adapter_does_not_reconcile_source_archive_account_mismatches():
+    adapter = DemoBankingAdapter("2000000030")
+    with pytest.raises(LookupError):
+        asyncio.run(adapter.get_account_balance("2000000030", "0014"))
+    with pytest.raises(PermissionError):
+        asyncio.run(adapter.get_account_balance("2000000030", "BY02BPSB30121962750139330010"))
+
+
+def test_tool_executor_uses_the_archive_adapter_for_all_seven_read_tools():
+    adapter = DemoBankingAdapter()
+    executor = ToolExecutor(adapter)
+    calls = [
+        (ToolName.GET_CLIENT_PROFILE, {"client_id": DEFAULT_CLIENT}, AgentIntent.SEARCH_TRANSACTION),
+        (ToolName.LIST_ACCOUNTS, {"client_id": DEFAULT_CLIENT}, AgentIntent.SEARCH_TRANSACTION),
+        (ToolName.GET_ACCOUNT_BALANCE, {"account_id": "0011"}, AgentIntent.FINANCIAL_FORECAST),
+        (ToolName.SEARCH_COUNTERPARTIES, {"client_id": DEFAULT_CLIENT, "query": "Эпсилон"}, AgentIntent.PREPARE_REPEAT_PAYMENT),
+        (ToolName.SEARCH_DOCUMENTS, {"client_id": DEFAULT_CLIENT, "filters": {"counterparty": "Эпсилон"}}, AgentIntent.SEARCH_TRANSACTION),
+        (ToolName.GET_DOCUMENT, {"client_id": DEFAULT_CLIENT, "document_id": "20095201"}, AgentIntent.SEARCH_TRANSACTION),
+        (ToolName.GET_DOCUMENT_STATUS, {"client_id": DEFAULT_CLIENT, "document_id": "20095201"}, AgentIntent.SEARCH_TRANSACTION),
+    ]
+    async def run_all():
+        results = []
+        for tool_name, arguments, intent in calls:
+            results.append(await executor.execute(
+                ToolCall(tool_name=tool_name, arguments=arguments), intent=intent, client_id=DEFAULT_CLIENT
+            ))
+        return results
+    results = asyncio.run(run_all())
+    assert all(result.success for result in results)
+    assert [result.tool_name for result in results] == [item[0] for item in calls]
+
+
+def test_demo_overview_is_grounded_in_archive_snapshot():
+    overview = DemoBankingAdapter().get_overview(DEFAULT_CLIENT)
+    assert overview["mode"] == "hackathon_fixture"
+    assert overview["client"]["name"] == "Индивидуальный предприниматель Петров Петр Сергеевич"
+    assert overview["balance"] == "36750.00"
+    assert overview["metrics"]["planned_documents"] == 0
+    assert overview["source"] == "Хакатон.rar"

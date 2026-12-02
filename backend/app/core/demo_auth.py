@@ -20,7 +20,7 @@ def configure_demo_auth(app: Any) -> str | None:
     token = os.getenv("VADAROD_DEMO_TOKEN", "")
     if len(token) < 32:
         raise RuntimeError("VADAROD_DEMO_TOKEN must contain at least 32 characters.")
-    client_id = os.getenv("VADAROD_DEMO_CLIENT_ID", "100200300").strip()
+    client_id = os.getenv("VADAROD_DEMO_CLIENT_ID", "2000000021").strip()
     if not client_id.isdigit() or len(client_id) > 18:
         raise RuntimeError("VADAROD_DEMO_CLIENT_ID must be numeric.")
 

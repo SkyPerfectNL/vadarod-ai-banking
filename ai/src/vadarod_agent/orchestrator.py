@@ -756,10 +756,36 @@ class AgentOrchestrator:
                 "В контексте отсутствуют проверенные данные счёта. Прогноз не рассчитан.",
             )
 
-        # The current banking contract does not expose a verified direction and
-        # inclusion decision for each document. Never infer debit/credit from purpose,
-        # counterparty or document type.
-        evidence_complete = bool(documents) and all(
+        # The supplied archive contains historical executed payment orders only.
+        # It has no future scheduled cashflows, so a future balance forecast cannot
+        # be calculated from this dataset without inventing assumptions.
+        if not documents:
+            cleared = context.model_copy(update={
+                "pending_tool_call_id": None, "pending_tool_name": None,
+                "forecast_account_reference": None, "forecast_balance": None,
+                "forecast_currency": None,
+            })
+            return self._reply(
+                payload, cleared, AgentIntent.FINANCIAL_FORECAST, AgentStatus.FAILED,
+                "В архиве хакатона нет документов за выбранный период. В доступном наборе представлены только исторические исполненные платежи, будущих плановых документов нет. Поэтому достоверный прогноз остатка сейчас рассчитать нельзя.",
+            )
+        if all(
+            isinstance(item.get("status"), dict)
+            and item["status"].get("name") == "Исполнен"
+            for item in documents
+        ):
+            cleared = context.model_copy(update={
+                "pending_tool_call_id": None, "pending_tool_name": None,
+                "forecast_account_reference": None, "forecast_balance": None,
+                "forecast_currency": None,
+            })
+            return self._reply(
+                payload, cleared, AgentIntent.FINANCIAL_FORECAST, AgentStatus.FAILED,
+                f"Найдено документов: {len(documents)}, но все они уже исполнены. Архив содержит историю платежей, а не будущий платёжный календарь. Я могу проанализировать историю, но не буду выдавать её за прогноз.",
+            )
+
+        # Never infer cashflow direction or forecast inclusion from payment purpose.
+        evidence_complete = all(
             type(item.get("included_in_forecast")) is bool
             and item.get("direction") in {"inflow", "outflow"}
             for item in documents

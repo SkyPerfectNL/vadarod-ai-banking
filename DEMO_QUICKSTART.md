@@ -1,9 +1,9 @@
 # VADAROD — local working demo
 
 The integrated demo runs the React interface, FastAPI backend, persistent AI sessions,
-the deterministic AI banking orchestrator and a synthetic banking adapter.
+the deterministic AI banking orchestrator and a fixture adapter loaded from the organisers' `Хакатон.rar` archive.
 
-It does **not** call a real bank, submit payments, or use real customer records.
+It does **not** call a real bank or submit payments. It uses the synthetic client, account, counterparty and document records supplied in the hackathon archive.
 
 ## Requirements
 
@@ -35,15 +35,15 @@ To stop, press Ctrl+C in the launcher terminal.
 
 ## Demo prompts
 
-- Найди последний платёж
+- Найди последний платёж по ООО Эпсилон
 - Покажи операции с 01.11.2026 по 30.11.2026
-- Подготовь повторный платёж поставщику Северный поток
-- Хватит ли денег на основном счёте до конца этого месяца?
+- Подготовь повторный платёж поставщику ООО Эпсилон
+- Покажи документы по ООО Дельта
 
-The forecast workflow resolves the account, reads its current balance, fetches
-scheduled documents with explicit direction and inclusion flags, then calculates
-a projected balance. Those flags are synthetic and are not part of the organiser's
-live banking API contract.
+The archive contains 30 historical payment documents across six clients, all
+with status 17041 (Исполнен). It contains no future scheduled payments. The
+forecast flow therefore stops and explains that a future balance cannot be
+calculated from the supplied data; it does not invent planned cashflows.
 
 The repeat-payment flow only displays a review proposal based on a found source
 document. It does not create, confirm, sign or send a payment.

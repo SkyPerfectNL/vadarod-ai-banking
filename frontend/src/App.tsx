@@ -11,7 +11,7 @@ type ApiTransaction = {
 type Transaction = { id: string; date: string; party: string; note: string; amount: number;
   direction?: "inflow" | "outflow"; status: string; ref: string };
 type Overview = {
-  mode: "synthetic"; client: { name: string; account_suffix: string };
+  mode: "hackathon_fixture"; client: { name: string; account_suffix: string };
   balance: string; currency: string;
   metrics: { inflows_month: string; outflows_month: string; period_net: string; planned_documents: number };
   transactions: ApiTransaction[]; updated_at: string;
@@ -25,7 +25,7 @@ type ChatMessage = { id: string; role: "user" | "assistant" | "system"; text: st
 const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
 const API_BASE = (env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 const DEMO_TOKEN = env.VITE_VADAROD_DEMO_TOKEN || "";
-const DEMO_CLIENT_ID = env.VITE_VADAROD_DEMO_CLIENT_ID || "100200300";
+const DEMO_CLIENT_ID = env.VITE_VADAROD_DEMO_CLIENT_ID || "2000000021";
 
 async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -82,7 +82,7 @@ function App() {
   const [apiError, setApiError] = useState("");
   const [busy, setBusy] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
-    { id: "welcome", role: "assistant", text: "Я BLACKBOX, банковский помощник VADAROD. Могу найти операции, разобрать движение средств и построить прогноз по демонстрационным банковским данным. Сформулируйте задачу обычным языком." },
+    { id: "welcome", role: "assistant", text: "Я BLACKBOX, банковский помощник VADAROD. Могу найти операции, проверить остатки, разобрать историю платежей и подготовить повторный платёж по данным из архива хакатона. Сформулируйте задачу обычным языком." },
   ]);
   const [sessionId, setSessionId] = useState("");
   const sessionRef = useRef("");
@@ -188,9 +188,9 @@ function App() {
         <div>
           <div className="od-overline">BLACKBOX <span>/</span> ИНТЕЛЛЕКТУАЛЬНЫЙ ФИНАНСОВЫЙ КОНТРОЛЬ</div>
           <h1>{view === "desk" ? "Обзор" : view === "activity" ? "Журнал операций" : view === "payments" ? "Платежи" : "Аналитика"}</h1>
-          <p>{view === "desk" ? "Финансовая картина компании и AI-помощник." : view === "activity" ? "Движение средств по демонстрационному счёту." : view === "payments" ? "Проверка платёжных сценариев без отправки в банк." : "Структура денежных потоков и плановые обязательства."}</p>
+          <p>{view === "desk" ? "Финансовая картина компании и AI-помощник." : view === "activity" ? "Движение средств по счёту из архива хакатона." : view === "payments" ? "Проверка платёжных сценариев без отправки в банк." : "История операций и доступные остатки."}</p>
         </div>
-        <div className="od-date">{overview?.client.name || "Синтетический банковский профиль"}</div>
+        <div className="od-date">{overview?.client.name || "Профиль клиента из архива"}</div>
       </div>
       {apiError && <div className="od-api-alert"><strong>{apiStatus === "missing-token" ? "Локальный demo не запущен" : "Проблема соединения"}</strong><span>{apiError}</span></div>}
 
@@ -208,8 +208,8 @@ function App() {
             <span>ПОПРОБУЙТЕ</span>
             <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Найди последний платёж")}>Последний платёж</button>
             <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Покажи операции с 01.11.2026 по 30.11.2026")}>Операции за ноябрь</button>
-            <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Хватит ли денег на основном счёте до конца этого месяца?")}>Прогноз до конца месяца</button>
-            <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Подготовь повторный платёж поставщику Северный поток")}>Повтор платежа</button>
+            <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Покажи документы по ООО Дельта")}>Документы по Дельта</button>
+            <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Подготовь повторный платёж поставщику ООО Эпсилон")}>Повтор платежа</button>
           </div>
           <div className="od-chat-log" aria-live="polite">
             {messages.map(item => <article className={`od-chat-message od-chat-message--${item.role}`} key={item.id}>
@@ -235,21 +235,21 @@ function App() {
             <BalancePanel overview={overview} />
             <section className="od-pending">
               <div className="od-overline">DEMO-СЦЕНАРИЙ <b>01</b></div>
-              <h3>Повтор платежа</h3><div className="od-pending-party">ООО «Северный поток»</div>
-              <div className="od-pending-amount">4 850,00 <small>BYN</small></div>
-              <p>Поставка оборудования</p>
-              <button onClick={() => void runQuery("Подготовь повторный платёж поставщику Северный поток")} disabled={busy || apiStatus !== "ready"}>Найти исходный платёж</button>
+              <h3>Повтор последнего платежа</h3><div className="od-pending-party">{overview?.transactions[0]?.counterparty_name || "Нет операций в архиве"}</div>
+              <div className="od-pending-amount">{overview?.transactions[0]?.amount ? formatMoney(overview.transactions[0].amount, "BYN") : "—"}</div>
+              <p>Документ из архива: {overview?.transactions[0]?.id || "—"}</p>
+              <button onClick={() => overview?.transactions[0]?.counterparty_name && void runQuery(`Подготовь повторный платёж поставщику ${overview.transactions[0].counterparty_name}`)} disabled={busy || apiStatus !== "ready" || !overview?.transactions[0]?.counterparty_name}>Найти исходный платёж</button>
               <small className="od-note">Только предложение для проверки. Без отправки.</small>
             </section>
-            <div className="od-safety"><strong>Контроль действий</strong><p>Помощник читает синтетические данные и формирует предложения. Подпись и отправка платежей отключены.</p></div>
+            <div className="od-safety"><strong>Контроль действий</strong><p>Помощник читает тестовые данные из архива и формирует предложения. Подпись и отправка платежей отключены.</p></div>
           </aside>
         </div>
       </>}
 
       {view === "activity" && <section className="od-ledger od-ledger-full">
-        <div className="od-section-head"><div><span className="od-overline">СИНТЕТИЧЕСКИЙ СЧЁТ · BYN</span><h2>Операции компании</h2></div><label className="od-search"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Поиск по контрагенту или назначению" /></label></div>
+        <div className="od-section-head"><div><span className="od-overline">НАБОР ДАННЫХ ХАКАТОНА · BYN</span><h2>Операции компании</h2></div><label className="od-search"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Поиск по контрагенту или назначению" /></label></div>
         <TransactionList rows={filtered} />
-        <div className="od-list-foot">Показано {filtered.length} из {transactions.length} операций <span>Источник: локальный demo-адаптер</span></div>
+        <div className="od-list-foot">Показано {filtered.length} из {transactions.length} операций <span>Источник: архив Хакатон.rar</span></div>
       </section>}
 
       {view === "payments" && <div className="od-extra-grid od-payments-view">
@@ -260,10 +260,10 @@ function App() {
         <aside className="od-rail od-payment-rail">
           <section className="od-pending od-pending-feature">
             <div className="od-overline">ПОДГОТОВКА ЧЕРНОВИКА</div><h3>Повтор предыдущего платежа</h3>
-            <div className="od-pending-party">ООО «Северный поток»</div>
-            <div className="od-pending-amount">4 850,00 <small>BYN</small></div>
-            <p>Поставка оборудования · исходная операция D-02841</p>
-            <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Подготовь повторный платёж поставщику Северный поток")}>Проверить через BLACKBOX</button>
+            <div className="od-pending-party">{overview?.transactions[0]?.counterparty_name || "Нет операций в архиве"}</div>
+            <div className="od-pending-amount">{overview?.transactions[0]?.amount ? formatMoney(overview.transactions[0].amount, "BYN") : "—"}</div>
+            <p>Последний документ из набора: {overview?.transactions[0]?.id || "—"}</p>
+            <button disabled={busy || apiStatus !== "ready" || !overview?.transactions[0]?.counterparty_name} onClick={() => void runQuery(`Подготовь повторный платёж поставщику ${overview?.transactions[0]?.counterparty_name}`)}>Проверить через BLACKBOX</button>
             <small className="od-note">На этом этапе создаётся только предложение. Банк не вызывается.</small>
           </section>
           <div className="od-safety"><strong>Подтверждение</strong><p>Платёж можно будет отправить только после подключения write API и отдельной защищённой процедуры согласования.</p></div>
@@ -272,17 +272,17 @@ function App() {
 
       {view === "analytics" && <AnalyticsView overview={overview} />}
     </main>
-    <footer className="od-footer"><span>VADAROD · BLACKBOX</span><span>Локальный демонстрационный контур · синтетические данные · отправка платежей отключена</span></footer>
+    <footer className="od-footer"><span>VADAROD · BLACKBOX</span><span>Локальный демонстрационный контур · данные из архива хакатона · отправка платежей отключена</span></footer>
   </div>;
 }
 
 function BalancePanel({ overview }: { overview: Overview | null }) {
   return <section className="od-balance">
-    <div className="od-overline">ДОСТУПНЫЙ ОСТАТОК</div>
+    <div className="od-overline">ОСТАТОК ПО АРХИВУ</div>
     <div className="od-balance-value">{overview ? formatMoney(overview.balance, "").trim() : "—"}<small>{overview?.currency || "BYN"}</small></div>
-    <div className="od-balance-foot"><span>Счёт ···· {overview?.client.account_suffix || "4821"}</span><span>Синтетические данные</span></div>
+    <div className="od-balance-foot"><span>Счёт ···· {overview?.client.account_suffix || "4821"}</span><span>Архив хакатона</span></div>
     <div className="od-balance-rule" />
-    <div className="od-balance-pair"><span>Поступления за период</span><strong>{overview ? formatMoney(overview.metrics.inflows_month) : "—"}</strong></div>
+    <div className="od-balance-pair"><span>Поступления в наборе</span><strong>{overview ? formatMoney(overview.metrics.inflows_month) : "—"}</strong></div>
     <div className="od-balance-pair"><span>Расходы за период</span><strong>{overview ? formatMoney(overview.metrics.outflows_month) : "—"}</strong></div>
   </section>;
 }
@@ -342,7 +342,7 @@ function AnalyticsView({ overview }: { overview: Overview | null }) {
   const bars = [{ label: "ИЮЛ", income: 58, outcome: 32 }, { label: "АВГ", income: 72, outcome: 39 }, { label: "СЕН", income: 64, outcome: 43 }, { label: "ОКТ", income: 83, outcome: 49 }, { label: "НОЯ", income: 76, outcome: 45 }, { label: "ДЕК", income: 92, outcome: 37 }];
   return <div className="od-analytics-view">
     <div className="od-metric-grid">
-      <section className="od-metric-card"><span className="od-overline">ПОСТУПЛЕНИЯ · ПЕРИОД</span><strong>{overview ? formatMoney(overview.metrics.inflows_month) : "—"}</strong><span className="od-metric-change">Синтетические данные</span></section>
+      <section className="od-metric-card"><span className="od-overline">ПОСТУПЛЕНИЯ · ПЕРИОД</span><strong>{overview ? formatMoney(overview.metrics.inflows_month) : "—"}</strong><span className="od-metric-change">Данные из архива хакатона</span></section>
       <section className="od-metric-card"><span className="od-overline">РАСХОДЫ · ПЕРИОД</span><strong>{overview ? formatMoney(overview.metrics.outflows_month) : "—"}</strong><span className="od-metric-muted">Плановые и операционные</span></section>
       <section className="od-metric-card"><span className="od-overline">ЧИСТЫЙ ПОТОК</span><strong>{overview ? formatMoney(overview.metrics.period_net) : "—"}</strong><span className="od-metric-change">Итог демонстрационного периода</span></section>
     </div>

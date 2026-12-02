@@ -25,7 +25,7 @@ fi
 
 export APP_ENV=development
 export VADAROD_DEMO_AUTH_ENABLED=true
-export VADAROD_DEMO_CLIENT_ID="${VADAROD_DEMO_CLIENT_ID:-100200300}"
+export VADAROD_DEMO_CLIENT_ID="${VADAROD_DEMO_CLIENT_ID:-2000000021}"
 export VITE_API_BASE_URL="${VITE_API_BASE_URL:-http://127.0.0.1:8000}"
 export VITE_VADAROD_DEMO_TOKEN="$VADAROD_DEMO_TOKEN"
 export VITE_VADAROD_DEMO_CLIENT_ID="$VADAROD_DEMO_CLIENT_ID"
@@ -56,7 +56,7 @@ frontend_pid=$!
 echo
 echo "VADAROD local demo: http://127.0.0.1:5173"
 echo "Backend API:        http://127.0.0.1:8000/docs"
-echo "Bank data:          synthetic fixtures only"
+echo "Bank data:          organisers' Hackathon.rar fixtures"
 echo "Payment execution:  disabled"
 echo
 wait

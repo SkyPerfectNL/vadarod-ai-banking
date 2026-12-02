@@ -1,150 +1,232 @@
-"""Deterministic, explicitly synthetic banking data for local demonstrations.
-Selected only when local demo authentication is explicitly enabled.
-"""
+"""Local adapter backed only by the organisers' supplied Hackathon archive dataset."""
 from __future__ import annotations
 
-from datetime import date
-from decimal import Decimal
+import gzip
+import json
 import re
+from datetime import datetime
+from decimal import Decimal
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
+_FIXTURE_PATH = Path(__file__).with_name("fixtures") / "hackathon_dataset.json.gz"
+_IBAN_RE = re.compile(r"^[A-Z]{2}[0-9]{2}[A-Z0-9]{24}$")
+
+@lru_cache(maxsize=1)
+def _dataset() -> dict[str, Any]:
+    with gzip.open(_FIXTURE_PATH, "rt", encoding="utf-8") as source:
+        payload = json.load(source)
+    required = {"clients", "account_balances", "counterparties", "client_counterparties", "documents_by_client"}
+    if not isinstance(payload, dict) or not required.issubset(payload):
+        raise RuntimeError("Hackathon banking fixture has an invalid structure.")
+    return payload
+
+def _attributes(document: dict[str, Any]) -> dict[str, Any]:
+    return {item["enumName"]: item.get("value") for item in document.get("attributes", [])
+            if isinstance(item, dict) and isinstance(item.get("enumName"), str)}
+
+def _date_iso(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.strptime(value, "%d.%m.%Y").date().isoformat()
+    except ValueError:
+        return None
+
+def _mask_iban(value: str) -> str:
+    return f"{value[:2]}**...{value[-4:]}"
+
+def _mask_unp(value: Any) -> str | None:
+    if value is None:
+        return None
+    raw = str(value)
+    return f"***...{raw[-3:]}" if len(raw) > 3 else "***"
 
 class DemoBankingAdapter:
-    """In-memory banking fixture matching the safe contract of the real adapter."""
+    """Seven read operations over the exact client/account/counterparty/document fixtures."""
 
-    def __init__(self, client_id: str = "100200300") -> None:
-        if not re.fullmatch(r"\d{1,18}", client_id):
+    def __init__(self, client_id: str = "2000000021") -> None:
+        if not re.fullmatch(r"\d{1,18}", str(client_id)):
             raise ValueError("Demo client ID must be numeric.")
-        self.client_id = client_id
-        self._account = "BY11VADR00000000000000004821"
-        self._records: list[dict[str, Any]] = [
-            self._document("D-02841", "2026-12-01", "4850.00", "ООО «Северный поток»", "Поставка оборудования · счёт 184", "outflow", "Исполнено"),
-            self._document("D-02840", "2026-12-01", "12400.00", "ИП Ковалёв А. А.", "Оплата по договору № 19", "inflow", "Зачислено"),
-            self._document("D-02839", "2026-11-30", "1280.50", "ООО «ТехноСнаб»", "Комплектующие и материалы", "outflow", "Исполнено"),
-            self._document("D-02838", "2026-11-30", "96.00", "Белтелеком", "Услуги связи · договор 0091", "outflow", "Исполнено"),
-            self._document("D-02837", "2026-11-28", "620.00", "ООО «ГринМаркет»", "Возврат по договору поставки", "inflow", "Зачислено"),
-            self._document("D-02836", "2026-11-28", "1500.00", "ООО «Аренда офиса»", "Арендная плата за декабрь", "outflow", "Исполнено"),
-            self._document("P-12008", "2026-12-08", "12400.00", "ИП Ковалёв А. А.", "Плановое поступление по договору № 19", "inflow", "Запланировано"),
-            self._document("P-12010", "2026-12-10", "4850.00", "ООО «Северный поток»", "Плановая оплата поставки оборудования", "outflow", "Запланировано"),
-            self._document("P-12015", "2026-12-15", "2200.00", "ООО «ТехноСнаб»", "Плановая закупка комплектующих", "outflow", "Запланировано"),
-            self._document("P-12020", "2026-12-20", "1500.00", "ООО «Аренда офиса»", "Аренда офиса", "outflow", "Запланировано"),
-            self._document("P-12025", "2026-12-25", "8400.00", "ООО «ГринМаркет»", "Плановое поступление по договору", "inflow", "Запланировано"),
-            self._document("P-12028", "2026-12-28", "1800.00", "Белтелеком", "Услуги связи", "outflow", "Запланировано"),
-            self._document("P-12030", "2026-12-30", "5000.00", "ИП Ковалёв А. А.", "Плановое поступление по договору № 21", "inflow", "Запланировано"),
-        ]
+        self.client_id = str(client_id)
+        self._data = _dataset()
+        self._clients = {str(item["id"]): item for item in self._data["clients"]}
+        if self.client_id not in self._clients:
+            raise ValueError("Demo client ID is not present in the organisers' dataset.")
 
-    def _assert_client(self, client_id: str) -> None:
-        if str(client_id) != self.client_id:
-            raise PermissionError("Demo resource belongs to another client.")
+    def _assert_client(self, client_id: str) -> dict[str, Any]:
+        requested = str(client_id)
+        if requested != self.client_id:
+            raise PermissionError("Requested client is outside the authenticated demo scope.")
+        profile = self._clients.get(requested)
+        if profile is None:
+            raise LookupError("Client not found in the supplied dataset.")
+        return profile
 
-    def _document(self, identifier: str, document_date: str, amount: str,
-                  counterparty: str, purpose: str, direction: str, status: str) -> dict[str, Any]:
-        return {
-            "id": identifier, "docType": "PAYMENT", "date": document_date,
-            "amount": amount, "currency": "BYN", "counterparty_name": counterparty,
-            "purpose": purpose,
-            "status": {"id": 5 if status == "Исполнено" else 6, "name": status},
-            "direction": direction,
-            "included_in_forecast": status == "Запланировано",
-            "account": "4821",
-        }
+    def _client_documents(self, client_id: str) -> list[dict[str, Any]]:
+        self._assert_client(client_id)
+        return list(self._data["documents_by_client"].get(str(client_id), []))
+
+    @staticmethod
+    def _profile_accounts(profile: dict[str, Any]) -> list[str]:
+        return [value for value in profile.get("accounts", [])
+                if isinstance(value, str) and _IBAN_RE.fullmatch(value)]
 
     async def get_client_profile(self, client_id: str) -> dict[str, Any]:
-        self._assert_client(client_id)
-        return {"client_id": self.client_id, "name": "ООО «Вадар Финанс»",
-                "bank_name": "VADAROD Demo Bank", "accounts_count": 1}
+        profile = self._assert_client(client_id)
+        branch = profile.get("branch") if isinstance(profile.get("branch"), dict) else {}
+        return {"client_id": str(profile["id"]), "name": profile.get("name"),
+                "bank_name": branch.get("nameBic"),
+                "accounts_count": len(self._profile_accounts(profile))}
 
     async def list_accounts(self, client_id: str) -> list[dict[str, Any]]:
-        self._assert_client(client_id)
-        return [{"accountNumber": "BY**...4821", "accountSuffix": "4821",
-                 "clientId": int(self.client_id)}]
+        profile = self._assert_client(client_id)
+        return [{"accountNumber": _mask_iban(account), "accountSuffix": account[-4:],
+                 "clientId": int(client_id)} for account in self._profile_accounts(profile)]
 
     async def get_account_balance(self, client_id: str, account_reference: str) -> dict[str, Any]:
-        self._assert_client(client_id)
-        if str(account_reference).strip() not in {"4821", self._account}:
-            raise PermissionError("The requested account is outside the demo client scope.")
-        return {"accountNumber": "BY**...4821", "clientId": int(self.client_id),
-                "currency": {"code": "933", "alphaCode": "BYN"}, "balance": "128450.80"}
+        profile = self._assert_client(client_id)
+        if not isinstance(account_reference, str) or not account_reference.strip():
+            raise ValueError("Account reference is required.")
+        reference = account_reference.strip().upper()
+        accounts = self._profile_accounts(profile)
+        if _IBAN_RE.fullmatch(reference):
+            matches = [account for account in accounts if account == reference]
+        elif re.fullmatch(r"\d{4}", reference):
+            matches = [account for account in accounts if account.endswith(reference)]
+        else:
+            raise ValueError("Pass a full IBAN or its last four digits.")
+        if len(matches) != 1:
+            raise PermissionError("The requested account is not uniquely owned by this client.")
+        account = matches[0]
+        rows = [row for row in self._data["account_balances"]
+                if str(row["client_id"]) == str(client_id) and row["account_number"] == account]
+        if len(rows) != 1:
+            # Do not silently attach orphan balance rows to a different profile account.
+            raise LookupError("No unambiguous balance exists for this profile account in the source archive.")
+        amount = Decimal(str(rows[0]["balance"])).quantize(Decimal("0.01"))
+        return {"accountNumber": _mask_iban(account), "clientId": int(client_id),
+                "currency": {"code": "933", "alphaCode": "BYN"}, "balance": format(amount, ".2f")}
 
     @staticmethod
     def _name_matches(query: str, candidate: str) -> bool:
-        words = re.findall(r"[a-zа-яё0-9]+", query.casefold())
-        target = re.findall(r"[a-zа-яё0-9]+", candidate.casefold())
-        meaningful = [word for word in words if len(word) >= 4 and word not in {"ооо", "ип"}]
-        return not meaningful or all(
-            any(word[:5] in target_word or target_word[:5] in word for target_word in target)
-            for word in meaningful
-        )
+        normalized_query = re.sub(r"[^0-9a-zа-яё]+", " ", query.casefold()).strip()
+        normalized_candidate = re.sub(r"[^0-9a-zа-яё]+", " ", candidate.casefold()).strip()
+        if not normalized_query:
+            return True
+        tokens = [token for token in normalized_query.split() if token not in {"ооо", "ип"}]
+        return normalized_query in normalized_candidate or all(token in normalized_candidate for token in tokens)
 
     async def search_counterparties(self, client_id: str, query: str = "",
                                     *, unp: str | None = None) -> list[dict[str, Any]]:
         self._assert_client(client_id)
-        parties = [
-            ("CP-01", "ООО «Северный поток»"), ("CP-02", "ИП Ковалёв А. А."),
-            ("CP-03", "ООО «ТехноСнаб»"), ("CP-04", "Белтелеком"),
-            ("CP-05", "ООО «ГринМаркет»"),
-        ]
-        return [
-            {"counterparty_id": party_id, "name": name, "unp_masked": "***...321",
-             "account_masked": "BY**...7742", "bank": "Demo Bank",
-             "bic": "VADRBY2X", "client_id": self.client_id}
-            for party_id, name in parties if not query or self._name_matches(query, name)
-        ]
+        allowed_ids = {str(row["counterparty_id"]) for row in self._data["client_counterparties"]
+                       if str(row["client_id"]) == str(client_id)}
+        matches = []
+        for party in self._data["counterparties"]:
+            party_id = str(party.get("counterparty_id", ""))
+            if party_id not in allowed_ids:
+                continue
+            if query and not self._name_matches(query, str(party.get("name", ""))):
+                continue
+            if unp and str(party.get("unp")) != str(unp):
+                continue
+            account = party.get("account")
+            if not isinstance(account, str) or not _IBAN_RE.fullmatch(account):
+                continue
+            matches.append({"counterparty_id": party_id, "name": party.get("name"),
+                "unp_masked": _mask_unp(party.get("unp")), "account_masked": _mask_iban(account),
+                "bank": party.get("bank"), "bic": party.get("bic"), "client_id": str(client_id)})
+        return matches
+
+    @staticmethod
+    def _normalize_document(document: dict[str, Any]) -> dict[str, Any]:
+        attributes = _attributes(document)
+        status = document.get("status") if isinstance(document.get("status"), dict) else {}
+        currency_code = attributes.get("COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE")
+        currency = {"933": "BYN", "840": "USD", "978": "EUR", "643": "RUB"}.get(currency_code, currency_code)
+        return {"id": str(document.get("id")), "docType": document.get("docType"),
+            "date": _date_iso(attributes.get("COMMON_COLUMNS_DOC_DATE")),
+            "amount": attributes.get("COMMON_COLUMNS_AMOUNT"), "currency": currency,
+            "counterparty_name": attributes.get("COMMON_COLUMNS_CONTRAGENT"),
+            "purpose": attributes.get("PAYMENT_PURPOSE"),
+            "status": {"id": status.get("id"), "name": status.get("name")}}
 
     async def search_documents(self, client_id: str,
                                filters: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         self._assert_client(client_id)
         filters = filters or {}
         date_from, date_to = filters.get("dateFrom"), filters.get("dateTo")
-        expected_amount, expected_currency = filters.get("amount"), filters.get("currency")
-        counterparty, exclude_counterparty = filters.get("counterparty"), filters.get("exclude_counterparty")
-        purpose, account = filters.get("purpose"), filters.get("account")
-        latest_only = filters.get("latest_only") is True
+        expected_amount = Decimal(str(filters["amount"])) if filters.get("amount") is not None else None
+        expected_currency = filters.get("currency")
         selected = []
-        for record in self._records:
-            if date_from and record["date"] < date_from:
+        for document in self._client_documents(client_id):
+            attrs = _attributes(document)
+            doc_date = _date_iso(attrs.get("COMMON_COLUMNS_DOC_DATE"))
+            if date_from and (doc_date is None or doc_date < date_from):
                 continue
-            if date_to and record["date"] > date_to:
+            if date_to and (doc_date is None or doc_date > date_to):
                 continue
-            if expected_amount is not None and Decimal(record["amount"]) != Decimal(str(expected_amount)):
+            if expected_amount is not None:
+                try:
+                    if Decimal(str(attrs.get("COMMON_COLUMNS_AMOUNT"))) != expected_amount:
+                        continue
+                except Exception:
+                    continue
+            code = attrs.get("COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE")
+            currency = {"933": "BYN", "840": "USD", "978": "EUR", "643": "RUB"}.get(code, code)
+            if expected_currency and str(expected_currency).upper() not in {str(currency).upper(), str(code).upper()}:
                 continue
-            if expected_currency and expected_currency.upper() not in {"BYN", "933"}:
+            party = str(attrs.get("COMMON_COLUMNS_CONTRAGENT") or "")
+            if filters.get("counterparty") and not self._name_matches(str(filters["counterparty"]), party):
                 continue
-            if counterparty and not self._name_matches(str(counterparty), record["counterparty_name"]):
+            if filters.get("exclude_counterparty") and self._name_matches(str(filters["exclude_counterparty"]), party):
                 continue
-            if exclude_counterparty and self._name_matches(str(exclude_counterparty), record["counterparty_name"]):
+            if filters.get("purpose") and str(filters["purpose"]).casefold() not in str(attrs.get("PAYMENT_PURPOSE") or "").casefold():
                 continue
-            if purpose and str(purpose).casefold() not in record["purpose"].casefold():
+            account = str(attrs.get("COMMON_COLUMNS_CUSTOMER_ACCOUNT") or "")
+            account_ref = filters.get("account")
+            if account_ref and str(account_ref).strip().upper() not in {account.upper(), account[-4:]}:
                 continue
-            if account and str(account).strip() not in {"4821", "BY**...4821"}:
-                continue
-            if latest_only and record["status"]["name"] not in {"Исполнено", "Зачислено"}:
-                continue
-            selected.append(record.copy())
-        selected.sort(key=lambda item: (item["date"], item["id"]), reverse=True)
-        return selected[:1] if latest_only else selected[:100]
+            selected.append((document, doc_date or ""))
+        selected.sort(key=lambda pair: (pair[1], str(pair[0].get("id"))), reverse=True)
+        result = [self._normalize_document(document) for document, _ in selected]
+        return result[:1] if filters.get("latest_only") is True else result[:100]
 
     async def get_document(self, client_id: str, document_id: str) -> dict[str, Any]:
         self._assert_client(client_id)
-        for record in self._records:
-            if record["id"] == document_id:
-                return record.copy()
-        raise LookupError("Demo document not found.")
+        if not re.fullmatch(r"\d{1,20}", str(document_id)):
+            raise ValueError("Document ID must be numeric.")
+        for document in self._client_documents(client_id):
+            if str(document.get("id")) == str(document_id):
+                return self._normalize_document(document)
+        raise LookupError("Document not found for this client.")
 
     async def get_document_status(self, client_id: str, document_id: str) -> dict[str, Any]:
-        record = await self.get_document(client_id, document_id)
-        return {"id": record["id"], "status": record["status"]}
+        document = await self.get_document(client_id, document_id)
+        return {"id": document["id"], "status": document["status"]}
 
     def get_overview(self, client_id: str) -> dict[str, Any]:
-        self._assert_client(client_id)
-        history = [record.copy() for record in self._records
-                   if record["status"]["name"] in {"Исполнено", "Зачислено"}]
-        history.sort(key=lambda item: (item["date"], item["id"]), reverse=True)
-        return {
-            "mode": "synthetic",
-            "client": {"name": "ООО «Вадар Финанс»", "account_suffix": "4821"},
-            "balance": "128450.80", "currency": "BYN",
-            "metrics": {"inflows_month": "13020.00", "outflows_month": "7726.50",
-                        "period_net": "5293.50", "planned_documents": 7},
-            "transactions": history[:6], "updated_at": date.today().isoformat(),
-        }
+        profile = self._assert_client(client_id)
+        accounts = self._profile_accounts(profile)
+        balance_row = next((row for account in accounts for row in self._data["account_balances"]
+            if str(row["client_id"]) == str(client_id) and row["account_number"] == account), None)
+        balance, suffix = "—", accounts[0][-4:] if accounts else "—"
+        if balance_row is not None:
+            balance = format(Decimal(str(balance_row["balance"])).quantize(Decimal("0.01")), ".2f")
+            suffix = str(balance_row["account_number"])[-4:]
+        normalized = [self._normalize_document(item) for item in self._client_documents(client_id)]
+        normalized.sort(key=lambda item: (item.get("date") or "", item["id"]), reverse=True)
+        dated = [item["date"] for item in normalized if item.get("date")]
+        period = max(dated)[:7] if dated else None
+        period_docs = [item for item in normalized if period and item.get("date", "").startswith(period)]
+        outflows = sum((Decimal(str(item["amount"])) for item in period_docs if item.get("amount")), Decimal("0"))
+        return {"mode": "hackathon_fixture",
+            "client": {"name": profile.get("name", "Клиент из архива"), "account_suffix": suffix},
+            "balance": balance, "currency": "BYN",
+            "metrics": {"inflows_month": "—", "outflows_month": format(outflows, ".2f"),
+                        "period_net": "—", "planned_documents": 0},
+            "transactions": normalized[:20], "updated_at": max(dated) if dated else "2026-11-23",
+            "source": "Хакатон.rar",
+            "source_note": "В архиве представлены исторические исполненные платёжные документы; будущих плановых платежей нет."}
