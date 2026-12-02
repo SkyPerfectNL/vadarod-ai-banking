@@ -434,11 +434,6 @@ async def simulate_additional_expense(
     else:
         reserve_status = "at_or_above_reserve"
 
-    data_source = (
-        "Хакатон.rar"
-        if isinstance(adapter, DemoBankingAdapter)
-        else "подключённый банковский API"
-    )
     assumptions = [
         "Рассматривается одна дополнительная разовая трата на указанную сумму.",
         "Будущие поступления и плановые списания не включаются без подтверждённых документов.",
@@ -459,7 +454,6 @@ async def simulate_additional_expense(
             "balance_after_scenario": format(simulated_balance, ".2f"),
             "reserve_amount": format(reserve, ".2f") if reserve is not None else None,
             "reserve_status": reserve_status,
-            "data_source": data_source,
             "banking_state_changed": False,
         },
     )
@@ -474,7 +468,6 @@ async def simulate_additional_expense(
         "reserve_amount": format(reserve, ".2f") if reserve is not None else None,
         "reserve_status": reserve_status,
         "calculation": "остаток до сценария − дополнительная трата",
-        "data_source": data_source,
         "assumptions": assumptions,
         "banking_state_changed": False,
         "request_id": request_id,
