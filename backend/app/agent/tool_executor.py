@@ -35,6 +35,8 @@ class UnavailableBankingAdapter:
     search_documents = _unavailable
     get_document = _unavailable
     get_document_status = _unavailable
+    create_payment_draft = _unavailable
+    fill_payment_draft = _unavailable
 
 
 
