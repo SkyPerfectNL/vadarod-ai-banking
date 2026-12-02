@@ -1108,3 +1108,46 @@ def test_negative_what_if_reserve_fails_without_calling_backend() -> None:
     assert response.status is AgentStatus.FAILED
     assert "резерв не может быть отрицательным" in response.assistant_message.casefold()
     assert all(action.action_type != "call_tool" for action in response.actions)
+
+def test_capabilities_question_gets_a_useful_answer_without_a_fixed_clarification():
+    response, context = AgentOrchestrator().plan(_input("Что ты умеешь?"))
+
+    assert response.status is AgentStatus.COMPLETED
+    assert "найти прошлый платёж" in response.assistant_message
+    assert "What-if" in response.assistant_message
+    assert "реальную отправку платежей не поддерживаются" in response.assistant_message
+    assert all(action.action_type != "call_tool" for action in response.actions)
+    assert context.active_intent is None
+
+
+def test_async_capabilities_question_uses_conversational_response_without_intent_call():
+    class ConversationalProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("capabilities question should not need intent classification")
+
+        async def respond(self, message: str) -> str:
+            assert message == "Что ты умеешь?"
+            return "Могу найти операцию, проверить историю и посчитать What-if сценарий."
+
+    orchestrator = AgentOrchestrator(llm_provider=ConversationalProvider())
+    response, _ = asyncio.run(orchestrator.plan_async(_input("Что ты умеешь?")))
+
+    assert response.status is AgentStatus.COMPLETED
+    assert response.assistant_message.startswith("Могу найти операцию")
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_async_unknown_non_banking_message_uses_natural_response_after_classification():
+    class ConversationalProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            return ParsedMessage(intent=AgentIntent.UNKNOWN, slots=AgentSlots())
+
+        async def respond(self, message: str) -> str:
+            return f"Естественный ответ на: {message}"
+
+    orchestrator = AgentOrchestrator(llm_provider=ConversationalProvider())
+    response, _ = asyncio.run(orchestrator.plan_async(_input("Расскажи о себе")))
+
+    assert response.status is AgentStatus.COMPLETED
+    assert response.assistant_message == "Естественный ответ на: Расскажи о себе"
+    assert all(action.action_type != "call_tool" for action in response.actions)
