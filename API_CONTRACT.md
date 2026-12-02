@@ -95,7 +95,7 @@ Payment draft response:
 
 ## POST /payments/drafts/from-document
 
-Creates an **internal VADAROD review record** from an executed `PAYDOCBY` document. Backend reloads the source document, resolves the exact counterparty and a uniquely owned payer account, and checks currency. The source must have status `Исполнен`. The record is stored in SQLite with a 15-minute review window and a fingerprint bound to its reviewed fields.
+Creates an **internal VADAROD review record** from an executed `PAYDOCBY` document. Backend reloads the source document, resolves the exact counterparty and the same uniquely owned payer account recorded on the source document, and checks currency. The source must have status `Исполнен`. The record is stored in SQLite with a 15-minute review window and a fingerprint bound to its reviewed fields.
 
 Request:
 

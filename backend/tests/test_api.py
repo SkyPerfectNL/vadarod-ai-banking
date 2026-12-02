@@ -290,6 +290,23 @@ def test_create_reviewable_payment_draft_from_executed_document_and_reject():
         app.state.banking_adapter = original_adapter
 
 
+def test_payment_draft_rejects_account_different_from_source_document():
+    original_adapter = app.state.banking_adapter
+    app.state.banking_adapter = DemoBankingAdapter(CLIENT_ID)
+    session_id = f"sess_{uuid4().hex}"
+    app.state.store.create_session(session_id, CLIENT_ID)
+    try:
+        response = client.post(
+            "/api/v1/payments/drafts/from-document",
+            json={"session_id": session_id, "source_document_id": "20095200", "account_suffix": "9999"},
+            headers={"X-Test-Client": CLIENT_ID},
+        )
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "SOURCE_ACCOUNT_MISMATCH"
+    finally:
+        app.state.banking_adapter = original_adapter
+
+
 def test_payment_draft_rejects_foreign_session():
     original_adapter = app.state.banking_adapter
     app.state.banking_adapter = DemoBankingAdapter(CLIENT_ID)

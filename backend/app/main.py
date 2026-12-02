@@ -262,6 +262,7 @@ class HistoricalForecastRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=128)
     horizon_days: int = Field(default=7, ge=1, le=30)
     account_suffix: str | None = Field(default=None, pattern=r"^[0-9]{4}$")
+    reserve_amount: Decimal | None = Field(default=None, ge=Decimal("0"), max_digits=16, decimal_places=2)
 
 
 
@@ -871,10 +872,15 @@ async def create_reviewable_payment_draft(
     request_id = get_request_id(request)
 
     try:
-        source = await adapter.get_document(client_id, payload.source_document_id)
+        source = await adapter.get_document_for_repeat_payment(client_id, payload.source_document_id)
         if not isinstance(source, dict):
             raise BackendError(status_code=502, code="BANKING_INVALID_RESPONSE", message="Банковский сервис вернул некорректный документ.")
         source_status = source.get("status")
+        source_payer_suffix = source.get("payer_account_suffix")
+        if not isinstance(source_payer_suffix, str) or not re.fullmatch(r"[0-9]{4}", source_payer_suffix):
+            raise BackendError(status_code=422, code="SOURCE_ACCOUNT_UNAVAILABLE", message="В исходном документе не удалось подтвердить счёт списания.")
+        if payload.account_suffix and payload.account_suffix != source_payer_suffix:
+            raise BackendError(status_code=422, code="SOURCE_ACCOUNT_MISMATCH", message="Выбранный счёт не совпадает со счётом исходного платежа.")
         if (
             source.get("docType") != "PAYDOCBY"
             or not isinstance(source_status, dict)
@@ -935,12 +941,10 @@ async def create_reviewable_payment_draft(
             and re.fullmatch(r"[A-Z]{2}\*\*\.\.\.[0-9]{4}", item["accountNumber"])
             and item["accountNumber"].endswith(item["accountSuffix"])
         ]
-        selected_accounts = (
-            [item for item in owned_accounts if item["accountSuffix"] == payload.account_suffix]
-            if payload.account_suffix
-            else owned_accounts if len(owned_accounts) == 1
-            else []
-        )
+        selected_accounts = [
+            item for item in owned_accounts
+            if item["accountSuffix"] == source_payer_suffix
+        ]
         if len(selected_accounts) != 1:
             suffixes = ", ".join(sorted({item["accountSuffix"] for item in owned_accounts}))
             raise BackendError(
@@ -1043,6 +1047,12 @@ async def historical_run_rate_forecast(
     session = store.get_session(payload.session_id)
     require_resource_owner(session["client_id"], client_id)
     request_id = get_request_id(request)
+    if payload.horizon_days not in {7, 14, 30}:
+        raise BackendError(
+            status_code=422,
+            code="INVALID_FORECAST_HORIZON",
+            message="Поддерживаются горизонты прогноза 7, 14 или 30 дней.",
+        )
     adapter = request.app.state.banking_adapter
     today = datetime.now(timezone.utc).date()
     period_start = today - timedelta(days=29)
@@ -1131,10 +1141,12 @@ async def historical_run_rate_forecast(
             message="За последние 30 дней нет подтверждённых исполненных платежей для оценки темпа расходов.",
         )
     try:
-        historical_outflow = sum(
-            (Decimal(str(item.get("amount"))) for item in executed),
-            Decimal("0"),
-        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        amounts = [Decimal(str(item.get("amount"))) for item in executed]
+        if any(not amount.is_finite() or amount <= 0 for amount in amounts):
+            raise InvalidOperation
+        historical_outflow = sum(amounts, Decimal("0")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
         if not historical_outflow.is_finite() or historical_outflow <= 0:
             raise InvalidOperation
         daily_average = (historical_outflow / Decimal("30")).quantize(
