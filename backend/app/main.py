@@ -321,6 +321,14 @@ async def chat(payload: ChatRequest, request: Request):
         agent_input
     )
 
+    tool_action = next(
+        (
+            action for action in agent_response.actions
+            if action.action_type == "call_tool" and action.tool_call is not None
+        ),
+        None,
+    )
+
     # Allocate the workflow before recording its first audit events so that
     # intent, clarification and tool events share one correlation identifier.
     if agent_response.status is AgentStatus.NEEDS_CLARIFICATION or tool_action is not None:
@@ -338,14 +346,6 @@ async def chat(payload: ChatRequest, request: Request):
             outcome="classified",
             metadata={"intent": agent_response.intent.value},
         )
-
-    tool_action = next(
-        (
-            action for action in agent_response.actions
-            if action.action_type == "call_tool" and action.tool_call is not None
-        ),
-        None,
-    )
 
     if agent_response.status is AgentStatus.NEEDS_CLARIFICATION:
         store.append_audit_event(
