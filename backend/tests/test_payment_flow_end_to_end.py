@@ -4,7 +4,7 @@ import asyncio
 import json
 from uuid import uuid4
 
-from app.agent.tool_executor import ToolExecutor
+from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter
 from app.main import app
 from app.storage.sqlite import SQLiteStore, StoreNotFound
 from vadarod_agent import AgentOrchestrator
@@ -119,19 +119,26 @@ def test_chat_payment_confirmation_runs_real_backend_service_and_persists_safe_d
     monkeypatch.setenv("BANKING_COUNTERPARTY_BANK_COUNTRY_CODE", "112")
     monkeypatch.setenv("BANKING_PAYMENT_DRAFT_TTL_MINUTES", "15")
 
-    store = SQLiteStore(":memory:")
+    # Keep one shared test store on app.state: other API tests use the same
+    # module-level FastAPI app without running its lifespan.
+    store = getattr(app.state, "store", None)
+    if store is None:
+        store = SQLiteStore(":memory:")
+        app.state.store = store
+
+    original_orchestrator = getattr(app.state, "orchestrator", None)
+    original_executor = getattr(app.state, "tool_executor", None)
+    original_resolver = getattr(app.state, "client_identity_resolver", None)
+
     session_id = f"sess_e2e_{uuid4().hex}"
     client_id = f"client_e2e_{uuid4().hex}"
     store.create_session(session_id, client_id)
 
     bank = FakePaymentBankingAdapter()
-    monkeypatch.setattr(app.state, "store", store)
-    monkeypatch.setattr(app.state, "orchestrator", AgentOrchestrator())
-    monkeypatch.setattr(app.state, "tool_executor", ToolExecutor(bank, store=store))
-    monkeypatch.setattr(
-        app.state,
-        "client_identity_resolver",
-        lambda request: request.headers.get("X-Test-Client"),
+    app.state.orchestrator = AgentOrchestrator()
+    app.state.tool_executor = ToolExecutor(bank, store=store)
+    app.state.client_identity_resolver = (
+        lambda request: request.headers.get("X-Test-Client")
     )
 
     def send(message: str):
@@ -218,4 +225,13 @@ def test_chat_payment_confirmation_runs_real_backend_service_and_persists_safe_d
         assert payment["submitted"] is False
         assert "подписание и отправка не выполнялись" in created["assistant_message"].lower()
     finally:
-        store.close()
+        if original_orchestrator is not None:
+            app.state.orchestrator = original_orchestrator
+        else:
+            app.state.orchestrator = AgentOrchestrator()
+        if original_executor is not None:
+            app.state.tool_executor = original_executor
+        else:
+            app.state.tool_executor = ToolExecutor(UnavailableBankingAdapter(), store=store)
+        if original_resolver is not None:
+            app.state.client_identity_resolver = original_resolver
