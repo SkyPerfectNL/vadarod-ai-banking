@@ -130,7 +130,22 @@ Response:
 Returns current draft/payment state and safe-to-display details. No side effects.
 
 ## GET /accounts
-Returns synthetic client accounts and masked account identifiers. Frontend never calls organiser API directly.
+Returns accounts for the trusted authenticated client only. The client identity is resolved by host authentication middleware; no client_id query/body override is accepted. IBANs are always masked.
+
+Response:
+
+    {
+      "accounts": [
+        {
+          "accountNumber": "BY**...0011",
+          "accountSuffix": "0011",
+          "clientId": 2000000021
+        }
+      ],
+      "request_id": "req_123"
+    }
+
+Backend validates every returned row and rejects a full IBAN or an account associated with a different client. The structured audit event records only the account count, never account numbers. Frontend never calls organiser API directly.
 
 ## GET /activity?session_id=...
 Returns structured audit events, not just chat transcript.
