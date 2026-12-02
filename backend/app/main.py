@@ -1,5 +1,6 @@
 import logging
 import os
+from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
 from fastapi import FastAPI, Query, Request
@@ -16,7 +17,7 @@ from vadarod_agent import AgentContext, AgentInput, AgentOrchestrator
 from vadarod_agent.models import AgentIntent, AgentStatus
 
 from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter
-from app.banking.http_adapter import BankingMockHttpAdapter
+from app.banking.http_adapter import BankingApiError, BankingMockHttpAdapter
 from app.banking.demo_adapter import DemoBankingAdapter
 from app.core.demo_auth import configure_demo_auth
 from app.storage.sqlite import (
@@ -243,6 +244,19 @@ class RejectPaymentRequest(BaseModel):
     reason: str = Field(default="user_rejected", min_length=1, max_length=128)
 
 
+
+class WhatIfScenarioRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    session_id: str = Field(min_length=1, max_length=128)
+    additional_expense: Decimal = Field(gt=Decimal("0"), max_digits=16, decimal_places=2)
+    currency: str = Field(default="BYN", pattern=r"^(BYN|EUR|USD|RUB)$")
+    reserve_amount: Decimal | None = Field(
+        default=None, ge=Decimal("0"), max_digits=16, decimal_places=2
+    )
+    account_suffix: str | None = Field(default=None, pattern=r"^\\d{4}$")
+
+
 @app.get("/api/v1/health")
 def health(request: Request):
     return {
@@ -266,6 +280,202 @@ def demo_overview(request: Request):
             message="Запрошенный ресурс не найден.",
         )
     return request.app.state.banking_adapter.get_overview(authenticated_client_id)
+
+
+@app.post("/api/v1/simulations/what-if")
+async def simulate_additional_expense(
+    payload: WhatIfScenarioRequest,
+    request: Request,
+):
+    """Calculate one hypothetical expense without changing banking state."""
+    client_id = get_authenticated_client_id(request)
+    session = request.app.state.store.get_session(payload.session_id)
+    require_resource_owner(session["client_id"], client_id)
+    request_id = get_request_id(request)
+    adapter = request.app.state.banking_adapter
+
+    try:
+        accounts = await adapter.list_accounts(client_id)
+    except BankingApiError as exc:
+        raise BackendError(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            retryable=exc.retryable,
+        ) from exc
+    except Exception as exc:
+        raise BackendError(
+            status_code=502,
+            code="BANKING_UNAVAILABLE",
+            message="Не удалось получить список счетов для сценарного расчёта.",
+            retryable=True,
+        ) from exc
+
+    if not isinstance(accounts, list) or any(not isinstance(item, dict) for item in accounts):
+        raise BackendError(
+            status_code=502,
+            code="BANKING_INVALID_RESPONSE",
+            message="Банковский сервис вернул некорректный список счетов.",
+        )
+
+    def safe_suffix(account: dict) -> str | None:
+        suffix = account.get("accountSuffix")
+        if isinstance(suffix, str) and len(suffix) == 4 and suffix.isdigit():
+            return suffix
+        masked = account.get("accountNumber")
+        if isinstance(masked, str) and len(masked) >= 4 and masked[-4:].isdigit():
+            return masked[-4:]
+        return None
+
+    owned_accounts = [
+        (item, safe_suffix(item))
+        for item in accounts
+        if str(item.get("clientId")) == client_id and safe_suffix(item) is not None
+    ]
+    if payload.account_suffix:
+        selected = [item for item in owned_accounts if item[1] == payload.account_suffix]
+    else:
+        selected = owned_accounts if len(owned_accounts) == 1 else []
+
+    if len(selected) != 1:
+        suffixes = sorted({suffix for _, suffix in owned_accounts})
+        if not suffixes:
+            raise BackendError(
+                status_code=409,
+                code="ACCOUNT_NOT_AVAILABLE",
+                message="Не найден однозначный счёт клиента с доступным остатком. Сценарий не рассчитан.",
+            )
+        raise BackendError(
+            status_code=409,
+            code="ACCOUNT_SELECTION_REQUIRED",
+            message=(
+                "У клиента несколько счетов. Укажите последние четыре цифры нужного счёта: "
+                + ", ".join(suffixes)
+                + "."
+            ),
+        )
+
+    account_suffix = selected[0][1]
+    try:
+        balance_data = await adapter.get_account_balance(client_id, account_suffix)
+    except BankingApiError as exc:
+        raise BackendError(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            retryable=exc.retryable,
+        ) from exc
+    except Exception as exc:
+        raise BackendError(
+            status_code=502,
+            code="BALANCE_UNAVAILABLE",
+            message="Не удалось получить остаток выбранного счёта. Сценарий не рассчитан.",
+            retryable=True,
+        ) from exc
+
+    if not isinstance(balance_data, dict) or str(balance_data.get("clientId")) != client_id:
+        raise BackendError(
+            status_code=502,
+            code="BANKING_INVALID_RESPONSE",
+            message="Банковский сервис вернул остаток не для текущего клиента.",
+        )
+    returned_account = balance_data.get("accountNumber")
+    if not isinstance(returned_account, str) or not returned_account.endswith(account_suffix):
+        raise BackendError(
+            status_code=502,
+            code="BANKING_INVALID_RESPONSE",
+            message="Остаток не удалось связать с выбранным счётом. Сценарий остановлен.",
+        )
+
+    currency_data = balance_data.get("currency")
+    account_currency = (
+        currency_data.get("alphaCode")
+        if isinstance(currency_data, dict)
+        else None
+    )
+    if account_currency != payload.currency:
+        raise BackendError(
+            status_code=422,
+            code="CURRENCY_MISMATCH",
+            message=(
+                f"Счёт ведётся в {account_currency or 'неизвестной валюте'}, "
+                f"а сценарий задан в {payload.currency}. Конвертация не выполняется."
+            ),
+        )
+
+    raw_balance = balance_data.get("balance")
+    try:
+        if not isinstance(raw_balance, str):
+            raise InvalidOperation
+        balance = Decimal(raw_balance)
+        if not balance.is_finite():
+            raise InvalidOperation
+        balance = balance.quantize(Decimal("0.01"))
+        expense = payload.additional_expense.quantize(Decimal("0.01"))
+        simulated_balance = (balance - expense).quantize(Decimal("0.01"))
+        reserve = (
+            payload.reserve_amount.quantize(Decimal("0.01"))
+            if payload.reserve_amount is not None
+            else None
+        )
+    except (InvalidOperation, ValueError):
+        raise BackendError(
+            status_code=502,
+            code="INVALID_BALANCE",
+            message="Остаток или сумма сценария имеют некорректный формат. Расчёт остановлен.",
+        )
+
+    if reserve is None:
+        reserve_status = "not_configured"
+    elif simulated_balance < reserve:
+        reserve_status = "below_reserve"
+    else:
+        reserve_status = "at_or_above_reserve"
+
+    data_source = (
+        "Хакатон.rar"
+        if getattr(request.app.state, "demo_mode", False)
+        else "подключённый банковский API"
+    )
+    assumptions = [
+        "Рассматривается одна дополнительная разовая трата на указанную сумму.",
+        "Будущие поступления и плановые списания не добавляются: в доступном наборе они не подтверждены.",
+        "Расчёт является гипотетическим и не меняет банковский остаток или документы.",
+        "Конвертация валют не выполняется.",
+    ]
+    request.app.state.store.append_audit_event(
+        request_id=request_id,
+        session_id=payload.session_id,
+        event_type="WHAT_IF_SCENARIO_CALCULATED",
+        actor="user",
+        outcome="success",
+        metadata={
+            "scenario_type": "single_additional_expense",
+            "additional_expense": format(expense, ".2f"),
+            "currency": account_currency,
+            "balance_before": format(balance, ".2f"),
+            "balance_after_scenario": format(simulated_balance, ".2f"),
+            "reserve_amount": format(reserve, ".2f") if reserve is not None else None,
+            "reserve_status": reserve_status,
+            "banking_state_changed": False,
+        },
+    )
+    return {
+        "type": "what_if_simulation",
+        "account_suffix": account_suffix,
+        "currency": account_currency,
+        "balance_before": format(balance, ".2f"),
+        "additional_expense": format(expense, ".2f"),
+        "balance_after_scenario": format(simulated_balance, ".2f"),
+        "delta": format(-expense, ".2f"),
+        "reserve_amount": format(reserve, ".2f") if reserve is not None else None,
+        "reserve_status": reserve_status,
+        "calculation": "остаток до сценария − дополнительная трата",
+        "data_source": data_source,
+        "assumptions": assumptions,
+        "banking_state_changed": False,
+        "request_id": request_id,
+    }
 
 
 @app.post("/api/v1/chat/sessions", status_code=201)
