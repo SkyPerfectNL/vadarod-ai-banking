@@ -163,7 +163,7 @@ def test_create_draft_rejects_invalid_idempotency_key_before_network_write():
             idempotency_key="not-a-uuid",
         ))
     assert exc.value.status_code == 400
-    assert exc.value.code == "INVALID_X-IDEMPOTENCY-KEY".replace("-", "_") or exc.value.code
+    assert exc.value.code == "INVALID_IDEMPOTENCY_KEY"
     assert len(calls) == 0
     run(client.aclose())
 

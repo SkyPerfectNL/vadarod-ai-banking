@@ -701,14 +701,15 @@ class BankingMockHttpAdapter:
 
     @staticmethod
     def _require_uuid(value: str, field_name: str) -> str:
+        error_code = "INVALID_IDEMPOTENCY_KEY" if field_name == "X-Idempotency-Key" else "INVALID_UUID"
         if not isinstance(value, str):
-            raise BankingApiError(400, f"INVALID_{field_name.upper()}", f"Заголовок {field_name} должен быть UUID.")
+            raise BankingApiError(400, error_code, f"Заголовок {field_name} должен быть UUID.")
         try:
             parsed = UUID(value)
         except (ValueError, TypeError, AttributeError) as exc:
-            raise BankingApiError(400, f"INVALID_{field_name.upper()}", f"Заголовок {field_name} должен быть UUID.") from exc
+            raise BankingApiError(400, error_code, f"Заголовок {field_name} должен быть UUID.") from exc
         if str(parsed) != value.lower():
-            raise BankingApiError(400, f"INVALID_{field_name.upper()}", f"Заголовок {field_name} должен быть UUID.")
+            raise BankingApiError(400, error_code, f"Заголовок {field_name} должен быть UUID.")
         return str(parsed)
 
     @staticmethod
