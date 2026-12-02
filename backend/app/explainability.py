@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections import defaultdict
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
@@ -247,9 +246,25 @@ def explain_last_action(
     if intent in {"search_transaction", "financial_forecast"}:
         safety_note = "В рамках этого действия выполнялось чтение данных. Банковские записи не изменялись."
     elif intent == "prepare_repeat_payment":
-        safety_note = "Было подготовлено только предложение на основе найденного документа. Подписание и отправка платежа не выполнялись."
+        draft_created = any(
+            step["tool"] in {"create_payment_draft", "fill_payment_draft"}
+            for step in tool_steps
+        )
+        safety_note = (
+            "Банковский черновик подготовлен для проверки. Подписание и отправка платежа не выполнялись."
+            if draft_created
+            else "Было подготовлено только предложение на основе найденного документа. Банковский черновик не создавался, подписание и отправка не выполнялись."
+        )
     elif intent == "prepare_new_payment":
-        safety_note = "Проверьте статус черновика отдельно. Сам факт подготовки не означает подписание или отправку платежа."
+        draft_created = any(
+            step["tool"] in {"create_payment_draft", "fill_payment_draft"}
+            for step in tool_steps
+        )
+        safety_note = (
+            "Банковский черновик подготовлен для проверки. Подписание и отправка платежа не выполнялись."
+            if draft_created
+            else "Создание банковского черновика не подтверждено. Платёж не подписывался и не отправлялся."
+        )
     else:
         safety_note = "Состояние банковских документов по этой записи аудита не менялось подтверждённым действием."
 
