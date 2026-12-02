@@ -564,6 +564,43 @@ function AgentData({ data, sourceLabel }: { data: Record<string, unknown>; sourc
     </div><small className="od-data-note">Расчёт по синтетическим документам с явными признаками inflow/outflow и included_in_forecast.</small></div>;
   }
   if (data.type === "forecast_inputs") return <div className="od-agent-data"><strong>Расчёт остановлен безопасно</strong><small className="od-data-note">Входных подтверждённых признаков для расчёта недостаточно.</small></div>;
+  if (data.type === "payment_draft") {
+    const payment = data.payment as {
+      id?: string;
+      payment_status?: string;
+      amount?: string;
+      currency?: string;
+      counterparty_name?: string;
+      counterparty_account_masked?: string;
+      payer_account_masked?: string;
+      purpose?: string;
+      review_fingerprint?: string;
+      expires_at?: string;
+      version?: number;
+      submitted?: boolean;
+    } | undefined;
+    const expiry = payment?.expires_at
+      ? new Intl.DateTimeFormat("ru-RU", {
+          dateStyle: "short", timeStyle: "short",
+        }).format(new Date(payment.expires_at))
+      : "не указан";
+    const status = payment?.payment_status === "pending_confirmation"
+      ? "Ожидает проверки пользователем"
+      : payment?.payment_status || "не определён";
+    return <div className="od-agent-data od-payment-preview">
+      <div className="od-data-heading">БАНКОВСКИЙ ЧЕРНОВИК ПОДГОТОВЛЕН</div>
+      <div className="od-preview-row"><span>Получатель</span><strong>{payment?.counterparty_name || "—"}</strong></div>
+      <div className="od-preview-row"><span>Сумма</span><strong>{payment?.amount ? formatMoney(payment.amount, payment.currency || "BYN") : "—"}</strong></div>
+      <div className="od-preview-row"><span>Счёт списания</span><strong>{payment?.payer_account_masked || "—"}</strong></div>
+      <div className="od-preview-row"><span>Счёт получателя</span><strong>{payment?.counterparty_account_masked || "—"}</strong></div>
+      <div className="od-preview-row"><span>Назначение</span><strong>{payment?.purpose || "—"}</strong></div>
+      <div className="od-preview-row"><span>Номер черновика</span><strong>{payment?.id || "—"}</strong></div>
+      <div className="od-preview-row"><span>Состояние</span><strong>{status}</strong></div>
+      <div className="od-preview-row"><span>Срок проверки</span><strong>{expiry}</strong></div>
+      <small className="od-data-note">Fingerprint версии: {payment?.review_fingerprint ? payment.review_fingerprint.slice(0, 24) + "…" : "не сформирован"}.</small>
+      <small className="od-data-note">Черновик подготовлен, но не подписан и не отправлен. Средства не списаны. Перед любым подтверждением пользователь должен сверить все реквизиты.</small>
+    </div>;
+  }
   if (data.type === "payment_draft_preview") {
     const source = data.source_document as ApiTransaction | undefined;
     return <div className="od-agent-data od-payment-preview">
