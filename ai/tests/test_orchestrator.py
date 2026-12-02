@@ -237,14 +237,61 @@ def test_excluded_counterparty_is_passed_to_search_tool() -> None:
     assert call.arguments["filters"]["dateTo"] == "2026-10-31"
 
 
-def test_new_payment_request_is_recognized_but_not_created() -> None:
-    response, _ = AgentOrchestrator().plan(
+def test_new_payment_request_asks_for_missing_amount_without_creating_payment() -> None:
+    response, context = AgentOrchestrator().plan(
         _input("Подготовь платёж поставщику на 500")
     )
 
     assert response.intent is AgentIntent.PREPARE_NEW_PAYMENT
-    assert response.status is AgentStatus.FAILED
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "amount"
+    assert "валюту" in response.assistant_message
     assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_incomplete_transfer_collects_amount_counterparty_and_purpose() -> None:
+    orchestrator = AgentOrchestrator()
+
+    response, context = orchestrator.plan(_input("Переведи денег"))
+    assert response.intent is AgentIntent.PREPARE_NEW_PAYMENT
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "amount"
+    assert "положительную сумму" in response.assistant_message
+
+    response, context = orchestrator.plan(_input("500 BYN", context))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "counterparty"
+    assert context.collected_slots.amount is not None
+    assert context.collected_slots.currency == "BYN"
+
+    response, context = orchestrator.plan(_input("ООО Дельта", context))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "purpose"
+    assert context.collected_slots.counterparty == "ООО Дельта"
+
+    response, context = orchestrator.plan(_input("Оплата поставки", context))
+    assert response.status is AgentStatus.FAILED
+    assert context.pending_field is None
+    assert "ничего не создано и не отправлено" in response.assistant_message
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_negative_payment_amount_requests_correction_before_search() -> None:
+    orchestrator = AgentOrchestrator()
+
+    response, context = orchestrator.plan(_input("Найди платёж на -500 BYN"))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "amount"
+    assert "должна быть положительной" in response.assistant_message
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+    response, context = orchestrator.plan(_input("600 BYN", context))
+    assert response.status is AgentStatus.PROCESSING
+    assert context.pending_field is None
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.SEARCH_DOCUMENTS
+    assert call.arguments["filters"]["amount"] == "600"
 
 
 def test_submission_request_never_creates_a_tool_call() -> None:
@@ -637,6 +684,54 @@ def test_forecast_calculates_only_when_backend_marks_direction_and_inclusion() -
     assert final.data["known_inflows"] == "300.00"
     assert final.data["known_outflows"] == "150.00"
     assert final.data["projected_balance"] == "1400.00"
+
+
+def test_empty_document_search_explains_how_to_refine_filters() -> None:
+    response, context = AgentOrchestrator().plan(_input("Покажи последний платёж"))
+    call = response.actions[0].tool_call
+    assert call is not None
+
+    empty_result = ToolResult(
+        tool_call_id=call.tool_call_id,
+        tool_name=ToolName.SEARCH_DOCUMENTS,
+        success=True,
+        data={"items": []},
+        source_ids=[],
+    )
+    final, cleared = AgentOrchestrator().continue_after_tool_result(
+        _input("Покажи последний платёж", context), empty_result
+    )
+
+    assert final.status is AgentStatus.COMPLETED
+    assert "не найдено" in final.assistant_message
+    assert "расширьте период" in final.assistant_message
+    assert "не изменяет" in final.assistant_message
+    assert cleared.pending_tool_call_id is None
+
+
+def test_api_error_explanation_states_failure_and_no_side_effects() -> None:
+    orchestrator, _, context, call = _forecast_ready_for_accounts()
+    result = ToolResult(
+        tool_call_id=call.tool_call_id,
+        tool_name=ToolName.LIST_ACCOUNTS,
+        success=False,
+        error=ToolError(
+            code="BANKING_API_500",
+            message="Банковский сервис временно недоступен.",
+            retryable=True,
+        ),
+    )
+
+    failed, next_context = orchestrator.continue_after_tool_result(
+        _input("Построй финансовый прогноз", context), result
+    )
+
+    assert failed.status is AgentStatus.FAILED
+    assert "временно недоступен" in failed.assistant_message
+    assert "остановлен на шаге" in failed.assistant_message
+    assert "не изменялись" in failed.assistant_message
+    assert "повторите запрос позже" in failed.assistant_message
+    assert next_context.pending_tool_call_id is None
 
 
 def test_tool_result_error_ends_workflow_without_retrying_side_effects() -> None:
