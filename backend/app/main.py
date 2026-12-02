@@ -254,7 +254,7 @@ class WhatIfScenarioRequest(BaseModel):
     reserve_amount: Decimal | None = Field(
         default=None, ge=Decimal("0"), max_digits=16, decimal_places=2
     )
-    account_suffix: str | None = Field(default=None, pattern=r"^\\d{4}$")
+    account_suffix: str | None = Field(default=None, pattern=r"^\d{4}$")
 
 
 @app.get("/api/v1/health")
