@@ -222,7 +222,7 @@ function App() {
               <div className="od-chat-body">
                 <div className="od-chat-meta">{item.role === "user" ? "ПОЛЬЗОВАТЕЛЬ" : item.role === "assistant" ? "BLACKBOX" : "СИСТЕМА"}{item.status && <span className={`od-result-status od-result-status--${item.status}`}>{item.status}</span>}</div>
                 <p>{item.text}</p>
-                {item.data && <AgentData data={item.data} />}
+                {item.data && <AgentData data={item.data} sourceLabel={overview?.mode === "hackathon_fixture" ? "Источник: архив Хакатон.rar" : "Источник: банковский API"} />}
               </div>
             </article>)}
             {busy && <div className="od-agent-thinking"><span /><span /><span /> BLACKBOX выполняет сценарий</div>}
@@ -292,7 +292,7 @@ function BalancePanel({ overview }: { overview: Overview | null }) {
   </section>;
 }
 
-function AgentData({ data }: { data: Record<string, unknown> }) {
+function AgentData({ data, sourceLabel }: { data: Record<string, unknown>; sourceLabel: string }) {
   if (data.type === "financial_forecast") {
     return <div className="od-agent-data"><div className="od-data-grid">
       <div><small>ТЕКУЩИЙ ОСТАТОК</small><strong>{formatMoney(String(data.balance), String(data.currency || "BYN"))}</strong></div>
@@ -309,22 +309,39 @@ function AgentData({ data }: { data: Record<string, unknown> }) {
       <div className="od-preview-row"><span>Получатель</span><strong>{source?.counterparty_name || "—"}</strong></div>
       <div className="od-preview-row"><span>Сумма</span><strong>{source ? formatMoney(String(source.amount), source.currency || "BYN") : "—"}</strong></div>
       <div className="od-preview-row"><span>Назначение</span><strong>{source?.purpose || "—"}</strong></div>
-      <small className="od-data-note">Черновик не создан в банковской системе. Ничего не подтверждено и не отправлено.</small>
+      <div className="od-preview-row"><span>Исходный документ</span><strong>{source?.id || "—"}</strong></div>
+      <div className="od-preview-row"><span>Дата документа</span><strong>{source?.date ? source.date.split("-").reverse().join(".") : "—"}</strong></div>
+      <small className="od-data-note">{sourceLabel}. Черновик не создан в банковской системе. Ничего не подтверждено и не отправлено.</small>
     </div>;
   }
   if (data.type === "transactions" && Array.isArray(data.transactions)) {
     const rows = data.transactions as ApiTransaction[];
-    return <div className="od-agent-data od-inline-results">{rows.slice(0, 5).map((item, index) =>
-      <div className="od-inline-result" key={String(item.id || index)}>
-        <span>{item.counterparty_name || item.purpose || "Операция"}</span>
-        <strong>{item.direction ? formatMoney(item.direction === "outflow" ? -Number(item.amount) : Number(item.amount), item.currency || "BYN", true) : formatMoney(String(item.amount || "0"), item.currency || "BYN")}</strong>
-      </div>)}
+    return <div className="od-agent-data od-inline-results">
+      {rows.slice(0, 5).map((item, index) =>
+        <div className="od-inline-result od-inline-result--detailed" key={String(item.id || index)}>
+          <div className="od-inline-result-copy">
+            <strong>{item.counterparty_name || "Контрагент не указан"}</strong>
+            <small>Документ #{item.id || "—"} · {item.date ? item.date.split("-").reverse().join(".") : "Дата не указана"}</small>
+            <small>{item.purpose || "Назначение не указано"}</small>
+            <small>Статус: {item.status?.name || "не указан"}</small>
+          </div>
+          <strong className="od-inline-result-amount">{item.direction ? formatMoney(item.direction === "outflow" ? -Number(item.amount) : Number(item.amount), item.currency || "BYN", true) : formatMoney(String(item.amount || "0"), item.currency || "BYN")}</strong>
+        </div>)}
       {rows.length > 5 && <small className="od-data-note">И ещё {rows.length - 5} записей в журнале операций.</small>}
+      <small className="od-data-note">{sourceLabel}. Показаны дата, сумма, назначение, статус и идентификатор исходного документа.</small>
     </div>;
   }
   if (data.type === "transaction" && data.transaction) {
     const item = data.transaction as ApiTransaction;
-    return <div className="od-agent-data"><div className="od-preview-row"><span>{item.counterparty_name || "Контрагент"}</span><strong>{formatMoney(String(item.amount || "0"), item.currency || "BYN")}</strong></div><small className="od-data-note">{item.purpose || item.date || "Детали операции"}</small></div>;
+    return <div className="od-agent-data od-transaction-detail">
+      <div className="od-preview-row"><span>Контрагент</span><strong>{item.counterparty_name || "—"}</strong></div>
+      <div className="od-preview-row"><span>Сумма</span><strong>{formatMoney(String(item.amount || "0"), item.currency || "BYN")}</strong></div>
+      <div className="od-preview-row"><span>Дата</span><strong>{item.date ? item.date.split("-").reverse().join(".") : "—"}</strong></div>
+      <div className="od-preview-row"><span>Документ</span><strong>{item.id || "—"}</strong></div>
+      <div className="od-preview-row"><span>Статус</span><strong>{item.status?.name || "—"}</strong></div>
+      <small className="od-data-note">Назначение: {item.purpose || "не указано"}</small>
+      <small className="od-data-note">{sourceLabel}</small>
+    </div>;
   }
   return null;
 }
