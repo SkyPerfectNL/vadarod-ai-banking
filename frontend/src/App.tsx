@@ -58,13 +58,13 @@ function parseWhatIfExpense(
   const expenseVerb = "(?:потрат[а-яё]*|расход[а-яё]*|спис[а-яё]*|добав[а-яё]*)";
   const isScenarioQuestion = /(?:что будет|если|что изменится|смогу ли|хватит ли)/i.test(message)
     && new RegExp(expenseVerb, "i").test(message);
-  const isNegated = new RegExp("(?:^|\s)не\s+" + expenseVerb, "i").test(message);
+  const isNegated = new RegExp("(?:^|\\s)не\\s+" + expenseVerb, "i").test(message);
   const hasAmbiguousRuble = /\bруб[а-яё]*/i.test(message)
     && !/(?:BYN|EUR|USD|RUB|белорусск[а-яё]*|российск[а-яё]*)/i.test(message);
   if (!isScenarioQuestion || isNegated || hasAmbiguousRuble) return null;
 
   const match = new RegExp(
-    expenseVerb + "\s+(?:ещ[а-яё]*\s+)?(?<amount>\\d[\\d \u00a0]*(?:[,.]\\d{1,2})?)\s*" +
+    expenseVerb + "\\s+(?:ещ[а-яё]*\\s+)?(?<amount>\\d[\\d \u00a0]*(?:[,.]\\d{1,2})?)\s*" +
     "(?<currency>BYN|EUR|USD|RUB|белорусск[а-яё]*\s+руб[а-яё]*|российск[а-яё]*\s+руб[а-яё]*|евро|доллар[а-яё]*)?",
     "i",
   ).exec(message);
