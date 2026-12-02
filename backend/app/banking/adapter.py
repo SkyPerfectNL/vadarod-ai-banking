@@ -21,3 +21,11 @@ class BankingMockAdapter(Protocol):
     async def get_document_status(
         self, client_id: str, document_id: str
     ) -> dict[str, Any]: ...
+    async def create_payment_draft(
+        self, client_id: str, *, doc_type: str, service_type: str,
+        customer_creator_id: int, idempotency_key: str
+    ) -> dict[str, str]: ...
+    async def fill_payment_draft(
+        self, client_id: str, document_id: str, *,
+        attributes: list[dict[str, Any]], is_favorite: bool | None = None
+    ) -> dict[str, Any]: ...
