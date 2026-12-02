@@ -129,17 +129,17 @@ def test_payment_detail_and_rejection_are_scoped_to_authenticated_client(monkeyp
     app.state.store.create_session(session_id, "owner-client")
     _create_payment(session_id, "owner-client", payment_id)
 
+    identity = {"client_id": "owner-client"}
     monkeypatch.setattr(
-        app.state, "client_identity_resolver", lambda request: "owner-client",
+        app.state,
+        "client_identity_resolver",
+        lambda request: identity["client_id"],
         raising=False,
     )
     own_detail = client.get(f"/api/v1/payments/{payment_id}")
     assert own_detail.status_code == 200
 
-    monkeypatch.setattr(
-        app.state, "client_identity_resolver", lambda request: "other-client",
-        raising=False,
-    )
+    identity["client_id"] = "other-client"
     foreign_detail = client.get(f"/api/v1/payments/{payment_id}")
     foreign_reject = client.post(
         f"/api/v1/payments/{payment_id}/reject",
