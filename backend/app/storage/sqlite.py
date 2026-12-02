@@ -384,6 +384,7 @@ class SQLiteStore:
     ) -> Workflow:
         allowed_statuses = {
             "processing", "needs_clarification", "awaiting_confirmation",
+            "awaiting_recovery_decision", "draft_review_required",
             "completed", "failed", "cancelled",
         }
         with self._transaction() as connection:
