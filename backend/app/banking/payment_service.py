@@ -157,7 +157,7 @@ class PaymentDraftPreparationService:
             not isinstance(payer_account, str)
             or not _IBAN_RE.fullmatch(payer_account)
             or not isinstance(payer_masked, str)
-            or not re.fullmatch(r"[A-Z]{2}\\*\\*\\.\\.\\.[0-9]{4}", payer_masked)
+            or not re.fullmatch(r"[A-Z]{2}\*\*\.\.\.[0-9]{4}", payer_masked)
             or not isinstance(counterparty, dict)
         ):
             raise BankingApiError(502, "BANKING_INVALID_RESPONSE", "Не удалось проверить платёжные реквизиты из банковского справочника.")
@@ -178,7 +178,7 @@ class PaymentDraftPreparationService:
             or not isinstance(cp_account, str)
             or not _IBAN_RE.fullmatch(cp_account)
             or not isinstance(cp_masked, str)
-            or not re.fullmatch(r"[A-Z]{2}\\*\\*\\.\\.\\.[0-9]{4}", cp_masked)
+            or not re.fullmatch(r"[A-Z]{2}\*\*\.\.\.[0-9]{4}", cp_masked)
             or not isinstance(cp_bank, str)
             or not cp_bank.strip()
             or not isinstance(cp_bic, str)
