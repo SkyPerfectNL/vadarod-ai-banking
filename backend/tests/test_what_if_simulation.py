@@ -44,7 +44,7 @@ def _session(client_id: str = CLIENT_ID) -> str:
     return session_id
 
 
-def test_what_if_uses_archive_balance_and_records_simulation_audit():
+def test_what_if_uses_account_balance_and_records_simulation_audit():
     original_adapter = app.state.banking_adapter
     app.state.banking_adapter = DemoBankingAdapter()
     session_id = _session()
@@ -72,7 +72,7 @@ def test_what_if_uses_archive_balance_and_records_simulation_audit():
     assert body["reserve_status"] == "at_or_above_reserve"
     assert body["banking_state_changed"] is False
     assert "Хакатон.rar" in body["data_source"]
-    assert any("Будущие поступления" in item for item in body["assumptions"])
+    assert any("Будущие поступления" in item for item in body["assumptions"])\n    assert all("архив" not in item.lower() and "хакатон" not in item.lower() for item in body["assumptions"])
     assert "BY02BPSB30121962750139330011" not in response.text
 
     events = app.state.store.list_audit_events(session_id=session_id)
