@@ -64,8 +64,8 @@ function parseWhatIfExpense(
   if (!isScenarioQuestion || isNegated || hasAmbiguousRuble) return null;
 
   const match = new RegExp(
-    expenseVerb + "\\s+(?:ещ[а-яё]*\\s+)?(?<amount>\\d[\\d \u00a0]*(?:[,.]\\d{1,2})?)\s*" +
-    "(?<currency>BYN|EUR|USD|RUB|белорусск[а-яё]*\s+руб[а-яё]*|российск[а-яё]*\s+руб[а-яё]*|евро|доллар[а-яё]*)?",
+    expenseVerb + "\\s+(?:ещ[а-яё]*\\s+)?(?<amount>\\d[\\d \u00a0]*(?:[,.]\\d{1,2})?)\\s*" +
+    "(?<currency>BYN|EUR|USD|RUB|белорусск[а-яё]*\\s+руб[а-яё]*|российск[а-яё]*\\s+руб[а-яё]*|евро|доллар[а-яё]*)?",
     "i",
   ).exec(message);
   if (!match?.groups?.amount) return null;
