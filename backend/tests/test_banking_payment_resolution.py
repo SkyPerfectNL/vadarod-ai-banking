@@ -92,7 +92,7 @@ def test_private_payment_resolution_rejects_unowned_payer_before_counterparty_lo
     run(client.aclose())
 
 
-def test_private_payment_resolution_rejects_ambiguous_or_incomplete_counterparty():
+def test_private_payment_resolution_rejects_incomplete_counterparty():
     def handler(request):
         if request.url.path == f"/api/v1/clients/{CLIENT_ID}":
             return httpx.Response(200, json=profile_payload())
@@ -114,4 +114,24 @@ def test_private_payment_resolution_rejects_ambiguous_or_incomplete_counterparty
         ))
 
     assert exc.value.code == "BANKING_INVALID_RESPONSE"
+    run(client.aclose())
+
+def test_private_payment_resolution_rejects_multiple_exact_counterparty_matches():
+    def handler(request):
+        if request.url.path == f"/api/v1/clients/{CLIENT_ID}":
+            return httpx.Response(200, json=profile_payload())
+        return httpx.Response(200, json={"counterparties": [
+            {"counterparty_id": "CP-007", "name": "ООО АСТРА"},
+            {"counterparty_id": "CP-008", "name": "ооо астра"},
+        ]})
+
+    adapter, client = make_adapter(handler)
+    with pytest.raises(BankingApiError) as exc:
+        run(adapter.resolve_payment_details(
+            CLIENT_ID,
+            payer_account_reference=PAYER_IBAN,
+            counterparty_name="ООО АСТРА",
+        ))
+
+    assert exc.value.code == "COUNTERPARTY_AMBIGUOUS"
     run(client.aclose())
