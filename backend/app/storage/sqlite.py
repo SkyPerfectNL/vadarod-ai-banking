@@ -145,12 +145,14 @@ _SECRET_ASSIGNMENT_RE = re.compile(
 
 def _redact_string(value: str) -> str:
     """Scrub sensitive values even when callers put them under neutral keys."""
+    # Structured tokens may themselves contain nine-digit runs, so redact
+    # credentials before applying the generic UNP pattern.
     value = _IBAN_VALUE_RE.sub("[REDACTED_IBAN]", value)
-    value = _UNP_VALUE_RE.sub("[REDACTED_UNP]", value)
     value = _BEARER_VALUE_RE.sub("Bearer [REDACTED]", value)
     value = _JWT_VALUE_RE.sub("[REDACTED_JWT]", value)
     value = _API_KEY_VALUE_RE.sub("[REDACTED_TOKEN]", value)
-    return _SECRET_ASSIGNMENT_RE.sub("[REDACTED_SECRET]", value)
+    value = _SECRET_ASSIGNMENT_RE.sub("[REDACTED_SECRET]", value)
+    return _UNP_VALUE_RE.sub("[REDACTED_UNP]", value)
 
 
 def _redact(value: Any) -> Any:
