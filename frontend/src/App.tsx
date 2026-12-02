@@ -50,6 +50,55 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
+function parseWhatIfExpense(
+  message: string,
+  defaultCurrency: string,
+): { amount: string; currency: string; reserve: string | null } | null {
+  const isScenarioQuestion = /(?:что будет|если|что изменится|смогу ли|хватит ли)/i.test(message)
+    && /(?:потрат\w*|расход\w*|спис\w*|добав\w*)/i.test(message);
+  const isNegated = /\bне\s+(?:потрат\w*|расход\w*|спис\w*)/i.test(message);
+  const hasAmbiguousRuble = /\bруб\w*/i.test(message)
+    && !/(?:BYN|EUR|USD|RUB|белорусск\w*|российск\w*)/i.test(message);
+  if (!isScenarioQuestion || isNegated || hasAmbiguousRuble) return null;
+
+  const match = /(?:потрат\w*|расход\w*|спис\w*|добав\w*)\s+(?:ещ[её]\s+)?(?<amount>\d[\d \u00a0]*(?:[,.]\d{1,2})?)\s*(?<currency>BYN|EUR|USD|RUB|белорусск\w*\s+руб\w*|российск\w*\s+руб\w*|евро|доллар\w*)?/i.exec(message);
+  if (!match?.groups?.amount) return null;
+
+  const amount = match.groups.amount.replace(/[ \u00a0]/g, "").replace(",", ".");
+  if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+    return null;
+  }
+
+  const rawCurrency = (match.groups.currency || defaultCurrency).toUpperCase();
+  let currency = rawCurrency;
+  if (rawCurrency.startsWith("БЕЛОРУССК")) currency = "BYN";
+  else if (rawCurrency.startsWith("РОССИЙСК")) currency = "RUB";
+  else if (rawCurrency === "ЕВРО") currency = "EUR";
+  else if (rawCurrency.startsWith("ДОЛЛАР")) currency = "USD";
+
+  const reserveMatch = /(?:резерв|минимальный остаток)\s*(?:не ниже|в размере|:)?\s*(?<reserve>\d[\d \u00a0]*(?:[,.]\d{1,2})?)\s*(?<reserveCurrency>BYN|EUR|USD|RUB|белорусск\w*\s+руб\w*|российск\w*\s+руб\w*|евро|доллар\w*)?/i.exec(message);
+  const reserve = reserveMatch?.groups?.reserve
+    ? reserveMatch.groups.reserve.replace(/[ \u00a0]/g, "").replace(",", ".")
+    : null;
+  const rawReserveCurrency = reserveMatch?.groups?.reserveCurrency?.toUpperCase();
+  const reserveCurrency = rawReserveCurrency?.startsWith("БЕЛОРУССК")
+    ? "BYN"
+    : rawReserveCurrency?.startsWith("РОССИЙСК")
+      ? "RUB"
+      : rawReserveCurrency === "ЕВРО"
+        ? "EUR"
+        : rawReserveCurrency?.startsWith("ДОЛЛАР")
+          ? "USD"
+          : rawReserveCurrency;
+  if (
+    (reserve !== null && (!/^\d+(?:\.\d{1,2})?$/.test(reserve) || !Number.isFinite(Number(reserve))))
+    || (reserveCurrency !== undefined && reserveCurrency !== currency)
+  ) {
+    return null;
+  }
+  return { amount, currency, reserve };
+}
+
 function formatMoney(value: number | string, currency = "BYN", signed = false): string {
   const number = Number(value);
   if (!Number.isFinite(number)) return "—";
@@ -165,6 +214,29 @@ function App() {
       const explainCommand = /^(?:объясни|расскажи|покажи)\\s+(?:мне\\s+)?последн(?:ее|ий)\\s+(?:действие|шаг)\\??$/i.test(message)
         || /^что\\s+ты\\s+сделал\\??$/i.test(message);
       const currentSession = await ensureSession();
+      const scenario = parseWhatIfExpense(message, overview?.currency || "BYN");
+      if (scenario) {
+        const simulation = await api<WhatIfResult>("/api/v1/simulations/what-if", {
+          method: "POST",
+          body: JSON.stringify({
+            session_id: currentSession,
+            additional_expense: scenario.amount,
+            currency: scenario.currency,
+            reserve_amount: scenario.reserve,
+          }),
+        });
+        const responseText = (
+          `Сценарий рассчитан по источнику ${simulation.data_source}. ` +
+          `После дополнительной траты ${formatMoney(simulation.additional_expense, simulation.currency)} ` +
+          `остаток составит ${formatMoney(simulation.balance_after_scenario, simulation.currency, true)}. ` +
+          "Это гипотеза, банковские документы и остаток не изменяются."
+        );
+        setMessages(previous => [...previous, {
+          id: `a-${Date.now()}`, role: "assistant",
+          text: responseText, status: "completed", data: simulation,
+        }]);
+        return;
+      }
       if (explainCommand) {
         const explanation = await api<AgentResponse>(
           `/api/v1/activity/explain?session_id=${encodeURIComponent(currentSession)}`,
@@ -392,6 +464,22 @@ function BalancePanel({ overview }: { overview: Overview | null }) {
 }
 
 function AgentData({ data, sourceLabel }: { data: Record<string, unknown>; sourceLabel: string }) {
+  if (data.type === "what_if_simulation") {
+    const assumptions = Array.isArray(data.assumptions) ? data.assumptions as string[] : [];
+    const reserveStatus = String(data.reserve_status || "not_configured");
+    return <div className="od-agent-data od-chat-whatif">
+      <div className="od-data-heading">WHAT-IF · СЦЕНАРНАЯ ОЦЕНКА</div>
+      <div className="od-preview-row"><span>Остаток до сценария</span><strong>{formatMoney(String(data.balance_before), String(data.currency || "BYN"))}</strong></div>
+      <div className="od-preview-row"><span>Дополнительная трата</span><strong className="od-scenario-negative">−{formatMoney(String(data.additional_expense), String(data.currency || "BYN"))}</strong></div>
+      <div className="od-preview-row"><span>Остаток после</span><strong>{formatMoney(String(data.balance_after_scenario), String(data.currency || "BYN"), true)}</strong></div>
+      {data.reserve_amount !== null && data.reserve_amount !== undefined && <div className={`od-scenario-status od-scenario-status--${reserveStatus}`}>
+        {reserveStatus === "below_reserve" ? "Остаток окажется ниже заданного резерва." : "Заданный резерв сохраняется."}
+      </div>}
+      <div className="od-explain-sources"><small>ИСТОЧНИК</small><strong>{String(data.data_source || "не указан")}</strong></div>
+      {assumptions.map(item => <small className="od-data-note" key={item}>• {item}</small>)}
+      <small className="od-data-note">Банковское состояние изменено: нет.</small>
+    </div>;
+  }
   if (data.type === "action_explanation") {
     const parameters = Array.isArray(data.parameters)
       ? data.parameters as Array<{ label: string; value: string }>
