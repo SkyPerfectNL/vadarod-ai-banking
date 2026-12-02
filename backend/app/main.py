@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 from uuid import uuid4
 
 from fastapi import FastAPI, Query, Request
@@ -16,7 +17,7 @@ from vadarod_agent import AgentContext, AgentInput, AgentOrchestrator
 from vadarod_agent.models import AgentIntent, AgentStatus
 
 from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter
-from app.banking.http_adapter import BankingMockHttpAdapter
+from app.banking.http_adapter import BankingApiError, BankingMockHttpAdapter
 from app.banking.demo_adapter import DemoBankingAdapter
 from app.core.demo_auth import configure_demo_auth
 from app.storage.sqlite import (
@@ -266,6 +267,78 @@ def demo_overview(request: Request):
             message="Запрошенный ресурс не найден.",
         )
     return request.app.state.banking_adapter.get_overview(authenticated_client_id)
+
+
+@app.get("/api/v1/accounts")
+async def list_accounts(request: Request):
+    """List only masked accounts belonging to the authenticated client."""
+    client_id = get_authenticated_client_id(request)
+    try:
+        rows = await request.app.state.banking_adapter.list_accounts(client_id)
+    except BankingApiError as exc:
+        raise BackendError(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            retryable=exc.retryable,
+        ) from exc
+    except Exception as exc:
+        # Adapter exceptions may contain upstream details; return no raw text.
+        raise BackendError(
+            status_code=502,
+            code="BANKING_UNAVAILABLE",
+            message="Не удалось получить список счетов из банковского сервиса.",
+            retryable=True,
+        ) from exc
+
+    if not isinstance(rows, list):
+        raise BackendError(
+            status_code=502,
+            code="BANKING_INVALID_RESPONSE",
+            message="Банковский сервис вернул некорректный список счетов.",
+        )
+
+    safe_accounts = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise BackendError(
+                status_code=502,
+                code="BANKING_INVALID_RESPONSE",
+                message="Банковский сервис вернул некорректный список счетов.",
+            )
+        account_number = row.get("accountNumber")
+        account_suffix = row.get("accountSuffix")
+        account_client_id = row.get("clientId")
+        if (
+            not isinstance(account_number, str)
+            or not re.fullmatch(r"[A-Z]{2}\\*\\*\\.\\.\\.[0-9]{4}", account_number)
+            or not isinstance(account_suffix, str)
+            or not re.fullmatch(r"[0-9]{4}", account_suffix)
+            or account_number[-4:] != account_suffix
+            or str(account_client_id) != client_id
+        ):
+            raise BackendError(
+                status_code=502,
+                code="BANKING_INVALID_RESPONSE",
+                message="Банковский сервис вернул некорректные или незащищённые реквизиты счёта.",
+            )
+        safe_accounts.append(
+            {
+                "accountNumber": account_number,
+                "accountSuffix": account_suffix,
+                "clientId": account_client_id,
+            }
+        )
+
+    request_id = get_request_id(request)
+    request.app.state.store.append_audit_event(
+        request_id=request_id,
+        event_type="ACCOUNTS_LISTED",
+        actor="user",
+        outcome="success",
+        metadata={"account_count": len(safe_accounts)},
+    )
+    return {"accounts": safe_accounts, "request_id": request_id}
 
 
 @app.post("/api/v1/chat/sessions", status_code=201)
