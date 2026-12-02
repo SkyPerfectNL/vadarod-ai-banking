@@ -4,7 +4,8 @@ type View = "desk" | "activity" | "payments" | "analytics";
 type ApiStatus = "connecting" | "ready" | "missing-token" | "error";
 type ApiTransaction = {
   id: string; date?: string | null; amount?: string | number | null;
-  currency?: string | null; counterparty_name?: string | null; purpose?: string | null;
+  currency?: string | null; docType?: string | null;
+  counterparty_name?: string | null; purpose?: string | null;
   status?: { id?: number | string | null; name?: string } | null;
   direction?: "inflow" | "outflow";
 };
