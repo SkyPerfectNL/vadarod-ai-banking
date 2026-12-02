@@ -151,6 +151,19 @@ def test_chat_runs_orchestrator_and_executor_and_persists_context(monkeypatch):
         }
     ]
     assert {event["workflow_id"] for event in lifecycle_events} == {body["workflow_id"]}
+
+    # request_id/session_id/workflow_id are event columns; resource_id is the
+    # stable tool_call_id on every event in the same tool-call lifecycle.
+    started = next(event for event in events if event["event_type"] == "TOOL_CALL_STARTED")
+    tool_call_id = started["resource_id"]
+    assert tool_call_id
+    for event_type in ("TOOL_EXECUTED", "TOOL_CALL_SUCCEEDED"):
+        completed = next(event for event in events if event["event_type"] == event_type)
+        assert completed["resource_id"] == tool_call_id
+        assert completed["request_id"] == started["request_id"]
+        assert completed["session_id"] == started["session_id"]
+        assert completed["workflow_id"] == started["workflow_id"]
+
     serialized_events = str(events)
     assert "Покажи последний платёж" not in serialized_events
 
