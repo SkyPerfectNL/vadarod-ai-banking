@@ -124,6 +124,37 @@ def _fingerprint(fields: Mapping[str, str]) -> str:
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+_IBAN_VALUE_RE = re.compile(
+    r"(?<![A-Z0-9])[A-Z]{2}\s*\d{2}(?:[\s-]?[A-Z0-9]){10,30}(?![A-Z0-9])",
+    re.IGNORECASE,
+)
+_UNP_VALUE_RE = re.compile(r"(?<!\d)\d{9}(?!\d)")
+_BEARER_VALUE_RE = re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]+=*", re.IGNORECASE)
+_JWT_VALUE_RE = re.compile(
+    r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b"
+)
+_API_KEY_VALUE_RE = re.compile(
+    r"\b(?:sk|pk|ghp|gho|github_pat)_[A-Za-z0-9_-]{12,}\b",
+    re.IGNORECASE,
+)
+_SECRET_ASSIGNMENT_RE = re.compile(
+    r"\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*[^\s,;]+",
+    re.IGNORECASE,
+)
+
+
+def _redact_string(value: str) -> str:
+    """Scrub sensitive values even when callers put them under neutral keys."""
+    # Structured tokens may themselves contain nine-digit runs, so redact
+    # credentials before applying the generic UNP pattern.
+    value = _IBAN_VALUE_RE.sub("[REDACTED_IBAN]", value)
+    value = _BEARER_VALUE_RE.sub("Bearer [REDACTED]", value)
+    value = _JWT_VALUE_RE.sub("[REDACTED_JWT]", value)
+    value = _API_KEY_VALUE_RE.sub("[REDACTED_TOKEN]", value)
+    value = _SECRET_ASSIGNMENT_RE.sub("[REDACTED_SECRET]", value)
+    return _UNP_VALUE_RE.sub("[REDACTED_UNP]", value)
+
+
 def _redact(value: Any) -> Any:
     if isinstance(value, Mapping):
         result: dict[str, Any] = {}
@@ -136,9 +167,11 @@ def _redact(value: Any) -> Any:
         return result
     if isinstance(value, (list, tuple)):
         return [_redact(item) for item in value]
-    if value is None or isinstance(value, (str, int, float, bool)):
+    if isinstance(value, str):
+        return _redact_string(value)
+    if value is None or isinstance(value, (int, float, bool)):
         return value
-    return str(value)
+    return _redact_string(str(value))
 
 
 class SQLiteStore:
