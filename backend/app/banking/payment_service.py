@@ -217,11 +217,21 @@ class PaymentDraftPreparationService:
                 {"enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_BIC", "value": cp_bic},
                 {"enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_COUNTRY_CODE", "value": settings["country_code"]},
             ]
-            await self._banking.fill_payment_draft(
+            filled = await self._banking.fill_payment_draft(
                 client_id,
                 document_id,
                 attributes=attributes,
             )
+            # Do not mark the payment reviewable unless the upstream PATCH
+            # response confirms that it updated the exact document we created.
+            filled_document_id = filled.get("id") if isinstance(filled, dict) else None
+            if str(filled_document_id) != document_id:
+                raise BankingApiError(
+                    502,
+                    "BANKING_INVALID_RESPONSE",
+                    "Банковский сервис не подтвердил заполнение созданного черновика.",
+                    retryable=False,
+                )
         except BankingApiError as exc:
             self._store.append_audit_event(
                 request_id=request_id,
