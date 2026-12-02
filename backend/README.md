@@ -43,6 +43,7 @@ mappings are recorded in the root `API_MOCK_MAPPING.md`.
 ## Current API surface
 
 - `GET /api/v1/health` — backend and banking adapter readiness.
+- `GET /api/v1/accounts` — list only masked accounts for the trusted authenticated client; rejects unmasked or cross-client adapter data.
 - `POST /api/v1/chat/sessions` — create a persisted session.
 - `POST /api/v1/chat/messages` — call the AI Orchestrator, persist its context
   and workflow id, and execute Backend-allow-listed tools.
