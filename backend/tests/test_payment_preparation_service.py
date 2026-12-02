@@ -321,3 +321,155 @@ def test_local_persistence_failure_is_reported_without_claiming_review_ready(mon
     assert PAYER_IBAN not in json.dumps(store.events)
     assert CP_IBAN not in json.dumps(store.events)
     assert CP_UNP not in json.dumps(store.events)
+
+def test_create_timeout_is_ambiguous_and_retry_reuses_same_idempotency_key(monkeypatch):
+    from app.banking.http_adapter import BankingApiError
+
+    configure_payment(monkeypatch)
+
+    class TimeoutOnceBank(PaymentBank):
+        def __init__(self):
+            super().__init__()
+            self.create_keys = []
+
+        async def create_payment_draft(
+            self, client_id, *, doc_type, service_type, customer_creator_id, idempotency_key
+        ):
+            self.create_keys.append(idempotency_key)
+            if len(self.create_keys) == 1:
+                raise BankingApiError(
+                    504, "BANKING_TIMEOUT",
+                    "Истекло время ожидания ответа банковской системы.",
+                    retryable=True,
+                )
+            # Simulate the organiser's idempotent replay of the first POST.
+            return {"id": "20095192", "location": f"/api/v1/clients/{client_id}/documents/20095192"}
+
+    bank = TimeoutOnceBank()
+    store = create_store()
+    service = PaymentDraftPreparationService(bank, store)
+    kwargs = {
+        "client_id": CLIENT_ID,
+        "session_id": "session-pay",
+        "request_id": "req-create-timeout",
+        "tool_call_id": "stable-tool-call-after-timeout",
+        "validated_payment": payment_data(),
+    }
+
+    with pytest.raises(BankingApiError) as first_error:
+        run(service.prepare(**kwargs))
+
+    assert first_error.value.code == "BANKING_TIMEOUT"
+    assert first_error.value.retryable is True
+    assert [call[0] for call in bank.calls] == ["resolve"]
+    assert store.list_audit_events(session_id="session-pay")[-1]["event_type"] == "PAYMENT_DRAFT_UPSTREAM_FAILED"
+    with pytest.raises(Exception):
+        store.get_payment_draft("20095192")
+
+    completed = run(service.prepare(**kwargs))
+
+    assert completed["payment_status"] == "pending_confirmation"
+    assert bank.create_keys[0] == bank.create_keys[1]
+    assert len(bank.create_keys) == 2
+    assert [call[0] for call in bank.calls].count("fill") == 1
+    assert store.get_payment_draft("20095192").status == "pending_confirmation"
+    store.close()
+
+
+def test_fill_timeout_never_persists_or_exposes_review_ready_draft(monkeypatch):
+    from app.banking.http_adapter import BankingApiError
+
+    configure_payment(monkeypatch)
+
+    class TimeoutOnceFillBank(PaymentBank):
+        def __init__(self):
+            super().__init__()
+            self.create_keys = []
+            self.fill_attempts = 0
+
+        async def create_payment_draft(
+            self, client_id, *, doc_type, service_type, customer_creator_id, idempotency_key
+        ):
+            self.create_keys.append(idempotency_key)
+            return {"id": "20095192", "location": f"/api/v1/clients/{client_id}/documents/20095192"}
+
+        async def fill_payment_draft(self, client_id, document_id, *, attributes, is_favorite=None):
+            self.fill_attempts += 1
+            if self.fill_attempts == 1:
+                raise BankingApiError(
+                    504, "BANKING_TIMEOUT",
+                    "Истекло время ожидания ответа банковской системы.",
+                    retryable=True,
+                )
+            return await super().fill_payment_draft(
+                client_id, document_id, attributes=attributes, is_favorite=is_favorite
+            )
+
+    bank = TimeoutOnceFillBank()
+    store = create_store()
+    service = PaymentDraftPreparationService(bank, store)
+    kwargs = {
+        "client_id": CLIENT_ID,
+        "session_id": "session-pay",
+        "request_id": "req-fill-timeout",
+        "tool_call_id": "stable-tool-call-after-fill-timeout",
+        "validated_payment": payment_data(),
+    }
+
+    with pytest.raises(BankingApiError) as first_error:
+        run(service.prepare(**kwargs))
+
+    assert first_error.value.code == "BANKING_TIMEOUT"
+    assert first_error.value.retryable is True
+    assert bank.fill_attempts == 1
+    assert bank.create_keys
+    assert store.list_audit_events(session_id="session-pay")[-1]["event_type"] == "PAYMENT_DRAFT_UPSTREAM_FAILED"
+    assert store.list_audit_events(session_id="session-pay")[-1]["metadata"]["phase"] == "fill"
+    with pytest.raises(Exception):
+        store.get_payment_draft("20095192")
+    events_text = json.dumps(store.list_audit_events(session_id="session-pay"), ensure_ascii=False)
+    assert "PAYMENT_DRAFT_CREATED" not in events_text
+    assert "PAYMENT_REVIEW_SHOWN" not in events_text
+
+    completed = run(service.prepare(**kwargs))
+
+    assert completed["payment_status"] == "pending_confirmation"
+    assert bank.create_keys[0] == bank.create_keys[1]
+    assert bank.fill_attempts == 2
+    assert store.get_payment_draft("20095192").status == "pending_confirmation"
+    store.close()
+
+
+def test_wrong_document_id_from_fill_response_is_not_reviewable(monkeypatch):
+    from app.banking.http_adapter import BankingApiError
+
+    configure_payment(monkeypatch)
+
+    class WrongDocumentBank(PaymentBank):
+        async def fill_payment_draft(self, client_id, document_id, *, attributes, is_favorite=None):
+            await super().fill_payment_draft(
+                client_id, document_id, attributes=attributes, is_favorite=is_favorite
+            )
+            return {"id": "20095193", "status": {"id": 17010, "name": "Черновик"}}
+
+    bank = WrongDocumentBank()
+    store = create_store()
+    service = PaymentDraftPreparationService(bank, store)
+
+    with pytest.raises(BankingApiError) as exc:
+        run(service.prepare(
+            client_id=CLIENT_ID,
+            session_id="session-pay",
+            request_id="req-wrong-fill-id",
+            tool_call_id="tool-wrong-fill-id",
+            validated_payment=payment_data(),
+        ))
+
+    assert exc.value.code == "BANKING_INVALID_RESPONSE"
+    with pytest.raises(Exception):
+        store.get_payment_draft("20095192")
+    events = store.list_audit_events(session_id="session-pay")
+    assert events[-1]["event_type"] == "PAYMENT_DRAFT_UPSTREAM_FAILED"
+    assert events[-1]["metadata"]["phase"] == "fill"
+    store.close()
+
