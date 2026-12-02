@@ -93,16 +93,27 @@ def test_executor_rejects_balance_result_for_another_client():
     assert result.error.code == "CLIENT_SCOPE_MISMATCH"
 
 
-def test_executor_rejects_payment_draft_tools():
+def test_executor_requires_session_context_before_payment_draft_creation():
     executor = ToolExecutor(FakeBank())
     call = ToolCall(
         tool_name=ToolName.CREATE_PAYMENT_DRAFT,
-        arguments={"client_id": "2000000020", "validated_payment": {}},
+        arguments={
+            "client_id": "2000000020",
+            "validated_payment": {
+                "account_id": "0010",
+                "counterparty": "ООО АСТРА",
+                "amount": "10.00",
+                "currency": "BYN",
+                "purpose": "Оплата",
+            },
+        },
     )
 
     result = run(executor.execute(
-        call, intent=AgentIntent.PREPARE_REPEAT_PAYMENT, client_id="2000000020"
+        call,
+        intent=AgentIntent.PREPARE_REPEAT_PAYMENT,
+        client_id="2000000020",
     ))
 
     assert result.success is False
-    assert result.error.code == "TOOL_NOT_ALLOWED"
+    assert result.error.code == "PAYMENT_DRAFT_CONTEXT_REQUIRED"
