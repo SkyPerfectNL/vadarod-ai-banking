@@ -495,8 +495,12 @@ def test_wrong_document_id_from_fill_response_requires_same_key_recovery(monkeyp
     assert bank.fill_attempts == 2
     assert store.get_payment_draft("20095192").status == "pending_confirmation"
     events = store.list_audit_events(session_id="session-pay")
-    assert events[0]["event_type"] == "PAYMENT_DRAFT_UPSTREAM_FAILED"
-    assert events[0]["metadata"]["phase"] == "fill"
+    failure_event = next(
+        event for event in events
+        if event["event_type"] == "PAYMENT_DRAFT_UPSTREAM_FAILED"
+    )
+    assert failure_event["metadata"]["phase"] == "fill"
+    assert any(event["event_type"] == "PAYMENT_REVIEW_SHOWN" for event in events)
     store.close()
 
 
