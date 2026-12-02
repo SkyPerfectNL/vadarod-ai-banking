@@ -143,7 +143,7 @@ def test_what_if_requires_session_owned_by_authenticated_client():
     assert response.json()["error"]["code"] == "RESOURCE_NOT_FOUND"
 
 
-def test_what_if_rejects_zero_or_negative_expense_before_adapter_call():
+def test_what_if_rejects_negative_expense_before_adapter_call():
     original_adapter = app.state.banking_adapter
     app.state.banking_adapter = DemoBankingAdapter()
     try:
@@ -160,3 +160,27 @@ def test_what_if_rejects_zero_or_negative_expense_before_adapter_call():
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_what_if_accepts_zero_expense_for_negated_scenario():
+    original_adapter = app.state.banking_adapter
+    app.state.banking_adapter = DemoBankingAdapter()
+    try:
+        response = client.post(
+            "/api/v1/simulations/what-if",
+            json={
+                "session_id": _session(),
+                "additional_expense": "0.00",
+                "currency": "BYN",
+            },
+        )
+    finally:
+        app.state.banking_adapter = original_adapter
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["balance_before"] == "36750.00"
+    assert body["additional_expense"] == "0.00"
+    assert body["balance_after_scenario"] == "36750.00"
+    assert body["delta"] == "0.00"
+    assert body["banking_state_changed"] is False

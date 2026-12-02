@@ -251,7 +251,7 @@ class WhatIfScenarioRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     session_id: str = Field(min_length=1, max_length=128)
-    additional_expense: Decimal = Field(gt=Decimal("0"), max_digits=16, decimal_places=2)
+    additional_expense: Decimal = Field(ge=Decimal("0"), max_digits=16, decimal_places=2)
     currency: str = Field(default="BYN", pattern=r"^(BYN|EUR|USD|RUB)$")
     reserve_amount: Decimal | None = Field(
         default=None, ge=Decimal("0"), max_digits=16, decimal_places=2

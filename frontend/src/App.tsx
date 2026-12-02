@@ -61,7 +61,7 @@ function parseWhatIfExpense(
   const isNegated = new RegExp("(?:^|\\s)не\\s+" + expenseVerb, "i").test(message);
   const hasAmbiguousRuble = /\bруб[а-яё]*/i.test(message)
     && !/(?:BYN|EUR|USD|RUB|белорусск[а-яё]*|российск[а-яё]*)/i.test(message);
-  if (!isScenarioQuestion || isNegated || hasAmbiguousRuble) return null;
+  if (!isScenarioQuestion || hasAmbiguousRuble) return null;
 
   const match = new RegExp(
     expenseVerb + "\\s+(?:ещ[а-яё]*\\s+)?(?<amount>\\d[\\d \u00a0]*(?:[,.]\\d{1,2})?)\\s*" +
@@ -253,8 +253,10 @@ function App() {
         });
         const responseText = (
           `Сценарий рассчитан по источнику ${simulation.data_source}. ` +
-          `После дополнительной траты ${formatMoney(simulation.additional_expense, simulation.currency)} ` +
-          `остаток составит ${formatMoney(simulation.balance_after_scenario, simulation.currency, true)}. ` +
+          (Number(simulation.additional_expense) === 0
+            ? "Дополнительная трата не производится. "
+            : `После дополнительной траты ${formatMoney(simulation.additional_expense, simulation.currency)} `) +
+          `Остаток ${Number(simulation.additional_expense) === 0 ? "останется" : "составит"} ${formatMoney(simulation.balance_after_scenario, simulation.currency, true)}. ` +
           "Это гипотеза, банковские документы и остаток не изменяются."
         );
         setMessages(previous => [...previous, {
