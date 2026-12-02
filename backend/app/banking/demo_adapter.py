@@ -76,7 +76,7 @@ class DemoBankingAdapter:
     async def get_client_profile(self, client_id: str) -> dict[str, Any]:
         profile = self._assert_client(client_id)
         branch = profile.get("branch") if isinstance(profile.get("branch"), dict) else {}
-        return {"client_id": str(profile["id"]), "name": profile.get("name"),
+        return {"client_id": str(profile["id"]),
                 "bank_name": branch.get("nameBic"),
                 "accounts_count": len(self._profile_accounts(profile))}
 
