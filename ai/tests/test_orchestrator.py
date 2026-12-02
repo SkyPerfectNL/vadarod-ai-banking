@@ -1059,3 +1059,95 @@ def test_what_if_negative_expense_requires_correction_and_never_calls_tool() -> 
     assert context.pending_field == "amount"
     assert "не может быть отрицательной" in response.assistant_message
     assert all(action.action_type != "call_tool" for action in response.actions)
+
+def test_affordability_question_is_classified_as_forecast_not_what_if() -> None:
+    response, context = AgentOrchestrator().plan(
+        _input("Хватит ли денег на расходы до конца месяца?")
+    )
+
+    assert response.intent is AgentIntent.FINANCIAL_FORECAST
+    assert context.active_intent is AgentIntent.FINANCIAL_FORECAST
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_explicit_counterfactual_expense_is_classified_as_what_if() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Что будет, если я потрачу 500 BYN?")
+    )
+
+    assert response.intent is AgentIntent.WHAT_IF_SIMULATION
+    assert response.status is AgentStatus.PROCESSING
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.SIMULATE_WHAT_IF
+    assert call.arguments["additional_expense"] == "500"
+    assert call.arguments["currency"] == "BYN"
+
+
+def test_negated_future_expense_is_not_treated_as_positive_what_if() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Что будет, если я не буду тратить 500 BYN?")
+    )
+
+    assert response.intent is AgentIntent.WHAT_IF_SIMULATION
+    assert response.status is AgentStatus.PROCESSING
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.SIMULATE_WHAT_IF
+    assert call.arguments["additional_expense"] == "0.00"
+    assert call.arguments["currency"] == "BYN"
+
+
+def test_negative_what_if_reserve_fails_without_calling_backend() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Что будет, если я потрачу 500 BYN и оставлю резерв -100 BYN?")
+    )
+
+    assert response.intent is AgentIntent.WHAT_IF_SIMULATION
+    assert response.status is AgentStatus.FAILED
+    assert "резерв не может быть отрицательным" in response.assistant_message.casefold()
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+def test_capabilities_question_gets_a_useful_answer_without_a_fixed_clarification():
+    response, context = AgentOrchestrator().plan(_input("Что ты умеешь?"))
+
+    assert response.status is AgentStatus.COMPLETED
+    assert "найти прошлый платёж" in response.assistant_message
+    assert "What-if" in response.assistant_message
+    assert "отправка платежей не поддерживаются" in response.assistant_message
+    assert all(action.action_type != "call_tool" for action in response.actions)
+    assert context.active_intent is None
+
+
+def test_async_capabilities_question_uses_conversational_response_without_intent_call():
+    class ConversationalProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("capabilities question should not need intent classification")
+
+        async def respond(self, message: str) -> str:
+            assert message == "Что ты умеешь?"
+            return "Могу найти операцию, проверить историю и посчитать What-if сценарий."
+
+    orchestrator = AgentOrchestrator(llm_provider=ConversationalProvider())
+    response, _ = asyncio.run(orchestrator.plan_async(_input("Что ты умеешь?")))
+
+    assert response.status is AgentStatus.COMPLETED
+    assert response.assistant_message.startswith("Могу найти операцию")
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_async_unknown_non_banking_message_uses_natural_response_after_classification():
+    class ConversationalProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            return ParsedMessage(intent=AgentIntent.UNKNOWN, slots=AgentSlots())
+
+        async def respond(self, message: str) -> str:
+            return f"Естественный ответ на: {message}"
+
+    orchestrator = AgentOrchestrator(llm_provider=ConversationalProvider())
+    response, _ = asyncio.run(orchestrator.plan_async(_input("Расскажи о себе")))
+
+    assert response.status is AgentStatus.COMPLETED
+    assert response.assistant_message == "Естественный ответ на: Расскажи о себе"
+    assert all(action.action_type != "call_tool" for action in response.actions)

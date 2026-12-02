@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+from decimal import Decimal
 from uuid import uuid4
 
 import httpx
+import pytest
 
 from app.banking.demo_adapter import DemoBankingAdapter
-from app.main import app
+from app.core.errors import BackendError
+from app.main import app, _validate_what_if_tool_call
 from vadarod_agent import AgentOrchestrator
+from vadarod_agent.models import AgentIntent, ToolCall, ToolName
 
 
 CLIENT_ID = "2000000021"
@@ -262,3 +266,77 @@ def test_chat_what_if_backend_error_is_not_reported_as_success():
         item for item in events if item["event_type"] == "TOOL_EXECUTED"
     )
     assert tool_event["outcome"] == "failed"
+
+def test_backend_what_if_boundary_rejects_wrong_tool_and_intent():
+    session_id = _session()
+    arguments = {"additional_expense": "500", "currency": "BYN"}
+
+    wrong_tool = ToolCall(
+        tool_name=ToolName.LIST_ACCOUNTS,
+        arguments=arguments,
+    )
+    with pytest.raises(BackendError) as tool_error:
+        _validate_what_if_tool_call(
+            wrong_tool, AgentIntent.WHAT_IF_SIMULATION, session_id
+        )
+    assert tool_error.value.code == "TOOL_NOT_ALLOWED"
+
+    wrong_intent = ToolCall(
+        tool_name=ToolName.SIMULATE_WHAT_IF,
+        arguments=arguments,
+    )
+    with pytest.raises(BackendError) as intent_error:
+        _validate_what_if_tool_call(
+            wrong_intent, AgentIntent.FINANCIAL_FORECAST, session_id
+        )
+    assert intent_error.value.code == "TOOL_INTENT_MISMATCH"
+
+
+def test_backend_what_if_boundary_rejects_extra_and_negative_arguments():
+    session_id = _session()
+    extra_argument = ToolCall(
+        tool_name=ToolName.SIMULATE_WHAT_IF,
+        arguments={
+            "additional_expense": "500",
+            "currency": "BYN",
+            "account_suffix": "0011",
+        },
+    )
+    with pytest.raises(BackendError) as extra_error:
+        _validate_what_if_tool_call(
+            extra_argument, AgentIntent.WHAT_IF_SIMULATION, session_id
+        )
+    assert extra_error.value.code == "INVALID_WHAT_IF_ARGUMENTS"
+
+    negative_reserve = ToolCall(
+        tool_name=ToolName.SIMULATE_WHAT_IF,
+        arguments={
+            "additional_expense": "500",
+            "currency": "BYN",
+            "reserve_amount": "-100",
+        },
+    )
+    with pytest.raises(BackendError) as reserve_error:
+        _validate_what_if_tool_call(
+            negative_reserve, AgentIntent.WHAT_IF_SIMULATION, session_id
+        )
+    assert reserve_error.value.code == "INVALID_WHAT_IF_ARGUMENTS"
+
+
+def test_backend_what_if_boundary_returns_typed_decimal_request():
+    request = _validate_what_if_tool_call(
+        ToolCall(
+            tool_name=ToolName.SIMULATE_WHAT_IF,
+            arguments={
+                "additional_expense": "500.00",
+                "currency": "BYN",
+                "reserve_amount": "100.00",
+            },
+        ),
+        AgentIntent.WHAT_IF_SIMULATION,
+        _session(),
+    )
+
+    assert request.additional_expense == Decimal("500.00")
+    assert request.reserve_amount == Decimal("100.00")
+    assert request.currency == "BYN"

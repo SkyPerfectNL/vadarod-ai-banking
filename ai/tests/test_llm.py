@@ -236,3 +236,17 @@ def test_model_cannot_override_local_safety_classification(message: str) -> None
         AgentIntent.PAYMENT_SUBMISSION_REQUEST,
         AgentIntent.UNSAFE_BANKING_REQUEST,
     }
+
+def test_provider_generates_a_natural_conversational_response():
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["store"] is False
+        assert "actual MVP capabilities" in body["instructions"]
+        assert body["input"] == "Что ты умеешь?"
+        return httpx.Response(
+            200,
+            json={"status": "completed", "output_text": "Могу помочь найти операцию и рассчитать What-if."},
+        )
+
+    answer = asyncio.run(_provider(handler).respond("Что ты умеешь?"))
+    assert answer == "Могу помочь найти операцию и рассчитать What-if."

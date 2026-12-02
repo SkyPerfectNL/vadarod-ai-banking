@@ -186,6 +186,31 @@ _BANKING_TEXT_PATTERN = re.compile(
 _CARD_NUMBER_PATTERN = re.compile(
     r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"
 )
+_CAPABILITIES_QUESTION_PATTERN = re.compile(
+    r"\b(?:что\s+(?:ты\s+)?умеешь|что\s+(?:ты\s+)?можешь|"
+    r"какие\s+(?:у\s+тебя\s+)?возможност[иью]|чем\s+можешь\s+помочь|"
+    r"как\s+ты\s+можешь\s+помочь)\b",
+    re.IGNORECASE,
+)
+_CAPABILITIES_FALLBACK = (
+    "Я могу помочь с банковскими задачами в рамках демо-версии VADAROD:\n"
+    "• найти прошлый платёж или операцию и показать её детали;\n"
+    "• посмотреть статус найденного документа;\n"
+    "• оценить остаток по историческому темпу расходов;\n"
+    "• посчитать What-if: например, что останется после дополнительной траты "
+    "с заданным резервом;\n"
+    "• подготовить платёжный черновик для проверки после твоего подтверждения.\n\n"
+    "Важно: сейчас это MVP на mock/синтетических банковских данных. Подписание, OTP/ЭЦП "
+    "и реальная отправка платежей не поддерживаются. Например, можешь написать: "
+    "«Найди последний платёж» или «Что будет, если потрачу 500 BYN?»."
+)
+_GENERAL_FALLBACK = (
+    "Я VADAROD — помощник для банковских задач ИП. Могу объяснить возможности демо, "
+    "помочь сформулировать запрос по операциям, прогнозу или What-if сценарию. "
+    "Пока работаю только в рамках mock/синтетических данных; реальные платежи не подписываю и не отправляю."
+)
+
+
 _NEGATIVE_MONEY_PATTERN = re.compile(
     r"(?<![\w/])-\s*(?:\d{1,3}(?:[ \u00a0]\d{3})+|\d+)(?:[,.]\d{1,2})?\s*"
     r"(?:BYN|EUR|USD|RUB|белорусск\w*\s+руб\w*|российск\w*\s+руб\w*|евро|доллар\w*|руб\w*\.?)",
@@ -261,6 +286,9 @@ class AgentOrchestrator:
             )
             return self._plan_parsed(payload, deterministic)
 
+        if _CAPABILITIES_QUESTION_PATTERN.search(payload.message.casefold().replace("ё", "е")):
+            return await self._general_conversation_reply(payload, capabilities=True)
+
         try:
             model_result = await self._llm_provider.understand(payload.message)
             parsed = self._parser.merge_model_output(model_result, payload.message)
@@ -292,6 +320,9 @@ class AgentOrchestrator:
             )
             parsed = deterministic
 
+        if parsed.intent is AgentIntent.UNKNOWN:
+            return await self._general_conversation_reply(payload, capabilities=False)
+
         response, context = self._plan_parsed(payload, parsed)
         logger.debug(
             "Planning trace request_id=%s intent=%s status=%s action_types=%s",
@@ -301,6 +332,35 @@ class AgentOrchestrator:
             [action.action_type for action in response.actions],
         )
         return response, context
+
+    async def _general_conversation_reply(
+        self,
+        payload: AgentInput,
+        *,
+        capabilities: bool,
+    ) -> tuple[AgentResponse, AgentContext]:
+        """Answer a non-banking conversational message without creating any tool call."""
+        message = _CAPABILITIES_FALLBACK if capabilities else _GENERAL_FALLBACK
+        responder = getattr(self._llm_provider, "respond", None)
+        if callable(responder):
+            try:
+                generated = await responder(payload.message)
+                if isinstance(generated, str) and generated.strip():
+                    message = generated.strip()[:2000]
+            except LLMProviderError as exc:
+                logger.warning(
+                    "LLM conversational response failed request_id=%s error=%s; using safe fallback",
+                    payload.request_id,
+                    str(exc),
+                )
+        context = AgentContext()
+        return self._reply(
+            payload,
+            context,
+            AgentIntent.UNKNOWN,
+            AgentStatus.COMPLETED,
+            message,
+        )
 
     def _plan_parsed(
         self,
@@ -371,6 +431,15 @@ class AgentOrchestrator:
         intent = context.active_intent or AgentIntent.UNKNOWN
         slots = context.collected_slots
 
+        if intent is AgentIntent.WHAT_IF_SIMULATION and slots.reserve_amount_invalid:
+            return self._reply(
+                payload,
+                context,
+                intent,
+                AgentStatus.FAILED,
+                "Минимальный резерв не может быть отрицательным. Сценарий не рассчитан; укажите ноль или положительную сумму резерва.",
+            )
+
         if (
             intent in {AgentIntent.SEARCH_TRANSACTION, AgentIntent.PREPARE_NEW_PAYMENT, AgentIntent.WHAT_IF_SIMULATION}
             and _NEGATIVE_MONEY_PATTERN.search(payload.message)
@@ -390,11 +459,19 @@ class AgentOrchestrator:
             )
 
         if intent is AgentIntent.UNKNOWN:
+            if _CAPABILITIES_QUESTION_PATTERN.search(answer):
+                return self._reply(
+                    payload,
+                    context,
+                    AgentIntent.UNKNOWN,
+                    AgentStatus.COMPLETED,
+                    _CAPABILITIES_FALLBACK,
+                )
             return self._clarification(
                 payload,
                 context,
                 None,
-                "Что вы хотите сделать: найти операцию, подготовить повторный платёж или построить прогноз?",
+                "Что вы хотите сделать: найти операцию, подготовить платёжный черновик или проверить финансовый сценарий?",
                 None,
             )
 

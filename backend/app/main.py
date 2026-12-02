@@ -349,6 +349,66 @@ class WhatIfScenarioRequest(BaseModel):
     account_suffix: str | None = Field(default=None, pattern=r"^\d{4}$")
 
 
+def _validate_what_if_tool_call(tool_call, intent: AgentIntent, session_id: str) -> WhatIfScenarioRequest:
+    """Validate the special read-only What-if tool at the Backend boundary.
+
+    This tool intentionally has a dedicated read-only execution path instead of
+    going through the generic banking ToolExecutor. Keep its allow-list and
+    argument schema explicit here.
+    """
+    if tool_call.tool_name is not ToolName.SIMULATE_WHAT_IF:
+        raise BackendError(
+            status_code=403,
+            code="TOOL_NOT_ALLOWED",
+            message="Этот инструмент не разрешён для What-if выполнения.",
+        )
+    if intent is not AgentIntent.WHAT_IF_SIMULATION:
+        raise BackendError(
+            status_code=403,
+            code="TOOL_INTENT_MISMATCH",
+            message="Инструмент What-if не соответствует намерению запроса.",
+        )
+
+    arguments = tool_call.arguments
+    allowed = {"additional_expense", "currency", "reserve_amount"}
+    required = {"additional_expense", "currency"}
+    if not isinstance(arguments, dict) or not required.issubset(arguments) or set(arguments) - allowed:
+        raise BackendError(
+            status_code=422,
+            code="INVALID_WHAT_IF_ARGUMENTS",
+            message="Аргументы сценария What-if не прошли проверку Backend.",
+        )
+
+    currency = arguments["currency"]
+    if not isinstance(currency, str) or currency not in {"BYN", "EUR", "USD", "RUB"}:
+        raise BackendError(
+            status_code=422,
+            code="INVALID_WHAT_IF_ARGUMENTS",
+            message="Валюта сценария What-if не поддерживается.",
+        )
+    for field_name in ("additional_expense", "reserve_amount"):
+        value = arguments.get(field_name)
+        if value is None and field_name == "reserve_amount":
+            continue
+        if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
+            raise BackendError(
+                status_code=422,
+                code="INVALID_WHAT_IF_ARGUMENTS",
+                message="Суммы сценария What-if должны быть десятичными значениями.",
+            )
+
+    try:
+        return WhatIfScenarioRequest.model_validate(
+            {"session_id": session_id, **arguments}
+        )
+    except (TypeError, ValueError) as exc:
+        raise BackendError(
+            status_code=422,
+            code="INVALID_WHAT_IF_ARGUMENTS",
+            message="Суммы сценария What-if должны быть конечными и неотрицательными; валюта должна быть поддерживаемой.",
+        ) from exc
+
+
 @app.get("/api/v1/health")
 def health(request: Request):
     return {
@@ -905,13 +965,13 @@ async def chat(payload: ChatRequest, request: Request):
             )
             if tool_call.tool_name is ToolName.SIMULATE_WHAT_IF:
                 try:
+                    what_if_request = _validate_what_if_tool_call(
+                        tool_call,
+                        current_response.intent,
+                        payload.session_id,
+                    )
                     simulation = await simulate_additional_expense(
-                        WhatIfScenarioRequest(
-                            session_id=payload.session_id,
-                            additional_expense=tool_call.arguments["additional_expense"],
-                            currency=tool_call.arguments["currency"],
-                            reserve_amount=tool_call.arguments.get("reserve_amount"),
-                        ),
+                        what_if_request,
                         request,
                     )
                     result = ToolResult(

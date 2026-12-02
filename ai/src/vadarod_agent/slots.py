@@ -126,7 +126,7 @@ _SCENARIO_VERB_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _SCENARIO_NEGATION_PATTERN = re.compile(
-    r"\bне\s+(?:(?:будем|станем|планируем|собираемся)\s+)?(?:потрат[а-яё]*|потрач[а-яё]*|трат[а-яё]*|трач[а-яё]*|расход[а-яё]*|спис[а-яё]*)\b",
+    r"\bне\s+(?:(?:буду|будет|будем|будете|стану|станет|станем|планирую|планируем|собираюсь|собирается|собираемся|намерен|намерена|намерены|хочу)\s+)?(?:потрат[а-яё]*|потрач[а-яё]*|трат[а-яё]*|трач[а-яё]*|расход[а-яё]*|спис[а-яё]*)\b",
     re.IGNORECASE,
 )
 
@@ -216,7 +216,8 @@ class SlotExtractor:
         expense_matches = list(_SCENARIO_EXPENSE_PATTERN.finditer(message)) if scenario_context else []
         scenario_reserve_amount = None
         scenario_reserve_currency = None
-        if reserve_match and not reserve_match.group("sign"):
+        reserve_amount_invalid = bool(reserve_match and reserve_match.group("sign"))
+        if reserve_match and not reserve_amount_invalid:
             scenario_reserve_amount = _scenario_decimal(reserve_match.group("amount"))
             scenario_reserve_currency = _scenario_currency(reserve_match.group("currency"))
 
@@ -264,6 +265,7 @@ class SlotExtractor:
             latest_only=True if _LATEST_PATTERN.search(normalized_message) else None,
             reserve_amount=scenario_reserve_amount,
             reserve_currency=scenario_reserve_currency,
+            reserve_amount_invalid=True if reserve_amount_invalid else None,
             amount_ambiguous=amount_ambiguous,
             no_additional_expense=no_additional_expense,
         )
