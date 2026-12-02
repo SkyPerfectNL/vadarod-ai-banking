@@ -285,7 +285,7 @@ function BalancePanel({ overview }: { overview: Overview | null }) {
   return <section className="od-balance">
     <div className="od-overline">ОСТАТОК ПО АРХИВУ</div>
     <div className="od-balance-value">{overview ? formatMoney(overview.balance, "").trim() : "—"}<small>{overview?.currency || "BYN"}</small></div>
-    <div className="od-balance-foot"><span>Счёт ···· {overview?.client.account_suffix || "4821"}</span><span>Архив хакатона</span></div>
+    <div className="od-balance-foot"><span>Счёт ···· {overview?.client.account_suffix || "0011"}</span><span>Архив хакатона</span></div>
     <div className="od-balance-rule" />
     <div className="od-balance-pair"><span>Поступления в наборе</span><strong>{overview ? formatMoney(overview.metrics.inflows_month) : "—"}</strong></div>
     <div className="od-balance-pair"><span>Расходы за период</span><strong>{overview ? formatMoney(overview.metrics.outflows_month) : "—"}</strong></div>
@@ -344,21 +344,18 @@ function TransactionList({ rows }: { rows: Transaction[] }) {
 }
 
 function AnalyticsView({ overview }: { overview: Overview | null }) {
-  const bars = [{ label: "ИЮЛ", income: 58, outcome: 32 }, { label: "АВГ", income: 72, outcome: 39 }, { label: "СЕН", income: 64, outcome: 43 }, { label: "ОКТ", income: 83, outcome: 49 }, { label: "НОЯ", income: 76, outcome: 45 }, { label: "ДЕК", income: 92, outcome: 37 }];
+  const rows = overview?.transactions.map(mapTransaction) ?? [];
+  const completedTotal = rows.reduce((sum, item) => sum + Math.abs(item.amount), 0);
   return <div className="od-analytics-view">
     <div className="od-metric-grid">
-      <section className="od-metric-card"><span className="od-overline">ПОСТУПЛЕНИЯ · ПЕРИОД</span><strong>{overview ? formatMoney(overview.metrics.inflows_month) : "—"}</strong><span className="od-metric-change">Данные из архива хакатона</span></section>
-      <section className="od-metric-card"><span className="od-overline">РАСХОДЫ · ПЕРИОД</span><strong>{overview ? formatMoney(overview.metrics.outflows_month) : "—"}</strong><span className="od-metric-muted">Плановые и операционные</span></section>
-      <section className="od-metric-card"><span className="od-overline">ЧИСТЫЙ ПОТОК</span><strong>{overview ? formatMoney(overview.metrics.period_net) : "—"}</strong><span className="od-metric-change">Итог демонстрационного периода</span></section>
+      <section className="od-metric-card"><span className="od-overline">ПОСТУПЛЕНИЯ</span><strong>—</strong><span className="od-metric-muted">В архиве не представлены</span></section>
+      <section className="od-metric-card"><span className="od-overline">ИСПОЛНЕННЫЕ ПЛАТЕЖИ</span><strong>{formatMoney(completedTotal)}</strong><span className="od-metric-change">По документам из архива</span></section>
+      <section className="od-metric-card"><span className="od-overline">ПЛАНОВЫЕ ДОКУМЕНТЫ</span><strong>{overview?.metrics.planned_documents ?? "—"}</strong><span className="od-metric-muted">В исходном наборе отсутствуют</span></section>
     </div>
     <section className="od-ledger od-chart-panel">
-      <div className="od-section-head"><div><span className="od-overline">ДИНАМИКА ЗА ПОЛГОДА</span><h2>Поступления и расходы</h2></div><span className="od-view-tag">DEMO · 2026</span></div>
-      <div className="od-chart-legend"><span><i className="od-legend-income" />Поступления</span><span><i className="od-legend-outcome" />Расходы</span></div>
-      <div className="od-bars">{bars.map((bar, index) => <div className="od-bar-group" key={bar.label}>
-        <div className="od-bar-pair"><span className="od-bar od-bar-income" style={{ height: `${bar.income}%`, animationDelay: `${index * 0.07}s` }} /><span className="od-bar od-bar-outcome" style={{ height: `${bar.outcome}%`, animationDelay: `${index * 0.07 + 0.08}s` }} /></div>
-        <small>{bar.label}</small>
-      </div>)}</div>
-      <p className="od-chart-footnote">Динамика на этом экране иллюстративная. Карточки показателей и журнал операций загружаются из локального demo API.</p>
+      <div className="od-section-head"><div><span className="od-overline">АРХИВНЫЕ ЗАПИСИ</span><h2>История платёжных документов</h2></div><span className="od-view-tag">{rows.length} документов</span></div>
+      <TransactionList rows={rows} />
+      <p className="od-chart-footnote">В наборе для этого клиента представлены только исполненные платёжные поручения. Поступления и будущие плановые платежи в архиве отсутствуют, поэтому график денежных потоков и прогноз не строятся.</p>
     </section>
   </div>;
 }
