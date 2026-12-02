@@ -252,7 +252,7 @@ function App() {
           }),
         });
         const responseText = (
-          `Сценарий рассчитан по источнику ${simulation.data_source}. ` +
+          "" +
           (Number(simulation.additional_expense) === 0
             ? "Дополнительная трата не производится. "
             : `После дополнительной траты ${formatMoney(simulation.additional_expense, simulation.currency)} `) +
@@ -431,7 +431,7 @@ function App() {
         <aside className="od-rail od-payment-rail">
           <section className="od-pending od-pending-feature">
             <div className="od-overline">ПОДГОТОВКА ЧЕРНОВИКА</div><h3>Повтор предыдущего платежа</h3>
-            <div className="od-pending-party">{overview?.transactions[0]?.counterparty_name || "Нет операций в архиве"}</div>
+            <div className="od-pending-party">{overview?.transactions[0]?.counterparty_name || "Нет операций"}</div>
             <div className="od-pending-amount">{overview?.transactions[0]?.amount ? formatMoney(overview.transactions[0].amount, "BYN") : "—"}</div>
             <p>Номер документа: {overview?.transactions[0]?.id || "—"}</p>
             <button disabled={busy || apiStatus !== "ready" || !overview?.transactions[0]?.counterparty_name} onClick={() => void runQuery(`Подготовь повторный платёж поставщику ${overview?.transactions[0]?.counterparty_name}`)}>Проверить через BLACKBOX</button>
@@ -549,7 +549,7 @@ function AgentData({ data }: { data: Record<string, unknown> }) {
             </div>)}
           </div>}
           <div className="od-explain-sources">
-            <small>ИСТОЧНИКИ · {Number(data.source_count || 0)}</small>
+            <small>СВЯЗАННЫЕ ДОКУМЕНТЫ · {Number(data.source_count || 0)}</small>
             <strong>{sources.length ? sources.join(" · ") : "Идентификаторы документов не зафиксированы"}</strong>
           </div>
           <small className="od-data-note">Workflow: {String(data.workflow_id || "—")} · Request: {String(data.request_id || "—")}</small>
