@@ -91,7 +91,7 @@ def _payment_tool_is_authorized(stored_context, message: str, tool_call) -> bool
     submitted_purpose = payment.get("purpose")
     if (
         not isinstance(approved_account, str)
-        or not re.fullmatch(r"\\d{4}", approved_account)
+        or not re.fullmatch(r"\d{4}", approved_account)
         or submitted_account != approved_account
         or not isinstance(approved_counterparty, str)
         or not isinstance(submitted_counterparty, str)
