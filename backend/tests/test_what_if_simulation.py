@@ -19,6 +19,9 @@ class SyncASGITestClient:
     def post(self, url, *, json=None, headers=None):
         request_headers = dict(headers or {})
         request_headers.setdefault("X-Test-Client", CLIENT_ID)
+        self.application.state.client_identity_resolver = (
+            lambda request: request.headers.get("X-Test-Client")
+        )
 
         async def send():
             transport = httpx.ASGITransport(app=self.application)
