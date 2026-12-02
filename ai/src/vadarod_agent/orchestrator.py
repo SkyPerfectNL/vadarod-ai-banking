@@ -336,8 +336,8 @@ class AgentOrchestrator:
                 previous.pending_question or "Подтвердите создание черновика ответом «да» или отмените ответом «нет».",
             )
 
-        # A retryable create timeout is ambiguous. Block all new payment actions
-        # until the same idempotency key is replayed or recovery is cancelled.
+        # A retryable create failure is ambiguous. Block all new payment actions
+        # until the same idempotency key is replayed or the bank state is reconciled.
         if previous and previous.payment_retry_pending:
             if answer in {"повтори", "повторить", "повтори создание", "повторить создание", "retry"}:
                 retry_context = previous.model_copy(
