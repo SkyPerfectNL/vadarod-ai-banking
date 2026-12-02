@@ -55,14 +55,14 @@ function parseWhatIfExpense(
   defaultCurrency: string,
 ): { amount: string; currency: string; reserve: string | null } | null {
   const isScenarioQuestion = /(?:что будет|если|что изменится|смогу ли|хватит ли)/i.test(message)
-    && /(?:потрат\\w*|расход\\w*|спис\\w*|добав\\w*)/i.test(message);
+    && /(?:потрат\w*|расход\w*|спис\w*|добав\w*)/i.test(message);
   if (!isScenarioQuestion) return null;
 
-  const match = /(?:потрат\\w*|расход\\w*|спис\\w*|добав\\w*)\\s+(?:ещ[её]\\s+)?(?<amount>\\d[\\d \\u00a0]*(?:[,.]\\d{1,2})?)\\s*(?<currency>BYN|EUR|USD|RUB|белорусск\\w*\\s+руб\\w*|российск\\w*\\s+руб\\w*|евро|доллар\\w*)?/i.exec(message);
+  const match = /(?:потрат\w*|расход\w*|спис\w*|добав\w*)\s+(?:ещ[её]\s+)?(?<amount>\d[\d \u00a0]*(?:[,.]\d{1,2})?)\s*(?<currency>BYN|EUR|USD|RUB|белорусск\w*\s+руб\w*|российск\w*\s+руб\w*|евро|доллар\w*)?/i.exec(message);
   if (!match?.groups?.amount) return null;
 
-  const amount = match.groups.amount.replace(/[ \\u00a0]/g, "").replace(",", ".");
-  if (!/^\\d+(?:\\.\\d{1,2})?$/.test(amount) || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+  const amount = match.groups.amount.replace(/[ \u00a0]/g, "").replace(",", ".");
+  if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
     return null;
   }
 
@@ -73,11 +73,11 @@ function parseWhatIfExpense(
   else if (rawCurrency === "ЕВРО") currency = "EUR";
   else if (rawCurrency.startsWith("ДОЛЛАР")) currency = "USD";
 
-  const reserveMatch = /(?:резерв|минимальный остаток)\\s*(?:не ниже|в размере|:)??\\s*(\\d[\\d \\u00a0]*(?:[,.]\\d{1,2})?)/i.exec(message);
+  const reserveMatch = /(?:резерв|минимальный остаток)\s*(?:не ниже|в размере|:)?\s*(\d[\d \u00a0]*(?:[,.]\d{1,2})?)/i.exec(message);
   const reserve = reserveMatch?.[1]
-    ? reserveMatch[1].replace(/[ \\u00a0]/g, "").replace(",", ".")
+    ? reserveMatch[1].replace(/[ \u00a0]/g, "").replace(",", ".")
     : null;
-  if (reserve !== null && (!/^\\d+(?:\\.\\d{1,2})?$/.test(reserve) || !Number.isFinite(Number(reserve)))) {
+  if (reserve !== null && (!/^\d+(?:\.\d{1,2})?$/.test(reserve) || !Number.isFinite(Number(reserve)))) {
     return null;
   }
   return { amount, currency, reserve };
