@@ -211,6 +211,19 @@ def test_latest_transaction_search_does_not_require_period() -> None:
     assert call.arguments["filters"]["latest_only"] is True
 
 
+def test_document_search_by_legal_entity_does_not_require_period() -> None:
+    response, context = AgentOrchestrator().plan(
+        _input("Покажи документы по ООО Дельта")
+    )
+
+    assert response.status is AgentStatus.PROCESSING
+    assert context.collected_slots.counterparty == "ООО Дельта"
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.SEARCH_DOCUMENTS
+    assert call.arguments["filters"] == {"counterparty": "ООО Дельта"}
+
+
 def test_excluded_counterparty_is_passed_to_search_tool() -> None:
     response, _ = AgentOrchestrator().plan(
         _input("Найди платежи за октябрь, кроме ООО Альфа")
