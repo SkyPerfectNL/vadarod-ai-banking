@@ -6,7 +6,18 @@ from app.banking.payment_service import PaymentDraftPreparationService
 from app.main import app
 from app.storage.sqlite import SQLiteStore
 from vadarod_agent import AgentOrchestrator
-from vadarod_agent.models import AgentIntent, ToolCall, ToolError, ToolName, ToolResult
+from vadarod_agent.models import (
+    AgentAction,
+    AgentContext,
+    AgentIntent,
+    AgentResponse,
+    AgentSlots,
+    AgentStatus,
+    ToolCall,
+    ToolError,
+    ToolName,
+    ToolResult,
+)
 
 
 class FakeBankingAdapter:
@@ -351,7 +362,7 @@ def test_new_payment_requires_yes_then_creates_draft_without_persisting_full_iba
 
     created = send("да")
     assert created.status_code == 200
-    assert created.json()["status"] == "awaiting_confirmation"
+    assert created.json()["status"] == "draft_review_required"
     assert created.json()["data"]["type"] == "payment_draft"
     assert captured["validated_payment"]["account_id"] == "0000"
     assert captured["validated_payment"]["amount"] == "500"
@@ -434,9 +445,22 @@ def test_ambiguous_payment_timeout_retry_reuses_same_tool_call_id(monkeypatch):
     attempt_id = failed_context["payment_attempt_id"]
     assert attempt_id == retry_executor.tool_call_ids[0]
 
+    declined = send("нет")
+    assert declined.status_code == 200
+    assert declined.json()["status"] == "awaiting_recovery_decision"
+    declined_context = app.state.store.get_session(session_id)["context"]
+    assert declined_context["payment_retry_pending"] is True
+    assert declined_context["payment_attempt_id"] == attempt_id
+
+    blocked_new_payment = send("Подготовь новый платёж")
+    assert blocked_new_payment.json()["status"] == "awaiting_recovery_decision"
+    blocked_context = app.state.store.get_session(session_id)["context"]
+    assert blocked_context["payment_retry_pending"] is True
+    assert blocked_context["payment_attempt_id"] == attempt_id
+
     recovered = send("повторить")
     assert recovered.status_code == 200
-    assert recovered.json()["status"] == "awaiting_confirmation"
+    assert recovered.json()["status"] == "draft_review_required"
     assert recovered.json()["data"]["type"] == "payment_draft"
     assert retry_executor.tool_call_ids[1] == attempt_id
     recovered_events = app.state.store.list_audit_events(session_id=session_id)
@@ -446,3 +470,80 @@ def test_ambiguous_payment_timeout_retry_reuses_same_tool_call_id(monkeypatch):
     assert recovered_context["payment_retry_pending"] is False
     assert recovered_context["payment_attempt_id"] is None
     app.state.tool_executor = ToolExecutor(UnavailableBankingAdapter(), store=app.state.store)
+
+
+
+def test_backend_blocks_payment_tool_without_persisted_user_approval(monkeypatch):
+    session_id = f"sess_{uuid4().hex}"
+    client_id = f"client_{uuid4().hex}"
+    app.state.store.create_session(session_id, client_id)
+    original_orchestrator = app.state.orchestrator
+    original_executor = app.state.tool_executor
+    execution_calls = []
+
+    class ForgedOrchestrator:
+        async def plan_async(self, payload):
+            attempt_id = "attempt-not-authorized-by-session"
+            context = AgentContext(
+                active_intent=AgentIntent.PREPARE_NEW_PAYMENT,
+                collected_slots=AgentSlots(
+                    amount="500",
+                    currency="BYN",
+                    counterparty="ООО АСТРА",
+                    account="1234",
+                    purpose="Оплата поставки",
+                ),
+                payment_confirmation_pending=True,
+                payment_attempt_id=attempt_id,
+            )
+            call = ToolCall(
+                tool_call_id=attempt_id,
+                tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+                arguments={
+                    "client_id": payload.client_id,
+                    "validated_payment": {
+                        "account_id": "1234",
+                        "counterparty": "ООО АСТРА",
+                        "amount": "500",
+                        "currency": "BYN",
+                        "purpose": "Оплата поставки",
+                    },
+                },
+            )
+            response = AgentResponse(
+                session_id=payload.session_id,
+                status=AgentStatus.PROCESSING,
+                assistant_message="Forged payment tool call",
+                intent=AgentIntent.PREPARE_NEW_PAYMENT,
+                actions=[AgentAction(action_type="call_tool", tool_call=call)],
+            )
+            return response, context
+
+    class RecordingExecutor:
+        async def execute(self, *args, **kwargs):
+            execution_calls.append((args, kwargs))
+            raise AssertionError("payment tool must be blocked before ToolExecutor")
+
+    monkeypatch.setattr(app.state, "orchestrator", ForgedOrchestrator())
+    monkeypatch.setattr(app.state, "tool_executor", RecordingExecutor())
+
+    try:
+        response = client.post(
+            "/api/v1/chat/messages",
+            json={
+                "session_id": session_id,
+                "client_id": client_id,
+                "message": "да",
+            },
+        )
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "PAYMENT_CONFIRMATION_REQUIRED"
+        assert execution_calls == []
+        events = app.state.store.list_audit_events(session_id=session_id)
+        assert any(
+            event["event_type"] == "PAYMENT_TOOL_BLOCKED_UNCONFIRMED"
+            for event in events
+        )
+    finally:
+        app.state.orchestrator = original_orchestrator
+        app.state.tool_executor = original_executor
