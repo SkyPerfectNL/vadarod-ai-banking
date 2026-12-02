@@ -311,7 +311,7 @@ async def list_accounts(request: Request):
         account_client_id = row.get("clientId")
         if (
             not isinstance(account_number, str)
-            or not re.fullmatch(r"[A-Z]{2}\\*\\*\\.\\.\\.[0-9]{4}", account_number)
+            or not re.fullmatch(r"[A-Z]{2}\*\*\.\.\.[0-9]{4}", account_number)
             or not isinstance(account_suffix, str)
             or not re.fullmatch(r"[0-9]{4}", account_suffix)
             or account_number[-4:] != account_suffix
