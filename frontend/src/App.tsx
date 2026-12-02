@@ -71,7 +71,7 @@ function parseWhatIfExpense(
   if (!match?.groups?.amount) return null;
 
   const amount = match.groups.amount.replace(/[ \u00a0]/g, "").replace(",", ".");
-  if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+  if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isFinite(Number(amount)) || Number(amount) < 0 || (Number(amount) === 0 && !isNegated)) {
     return null;
   }
 
