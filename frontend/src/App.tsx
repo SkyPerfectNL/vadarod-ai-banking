@@ -28,7 +28,7 @@ type WhatIfResult = {
   delta: string; reserve_amount: string | null;
   reserve_status: "not_configured" | "below_reserve" | "at_or_above_reserve";
   calculation: string; assumptions: string[];
-  banking_state_changed: boolean; request_id?: string;
+  banking_state_changed: boolean;
 };
 
 const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
@@ -394,7 +394,7 @@ function App() {
             {busy && <div className="od-agent-thinking"><span /><span /><span /> BLACKBOX выполняет сценарий</div>}
             <div ref={chatEndRef} />
           </div>
-          <div className="od-chat-foot"><span>СЕССИЯ {sessionId ? sessionId.slice(0, 15).toUpperCase() : "СОЗДАЁТСЯ"}</span><span>ПЛАТЁЖИ НЕ ОТПРАВЛЯЮТСЯ</span></div>
+          <div className="od-chat-foot"><span>BLACKBOX · ФИНАНСОВЫЙ АССИСТЕНТ</span><span>КОНТРОЛЬ ПЕРЕД ДЕЙСТВИЕМ</span></div>
         </section>
 
         <div className="od-work-grid">
@@ -410,7 +410,7 @@ function App() {
               <div className="od-pending-amount">{overview?.transactions[0]?.amount ? formatMoney(overview.transactions[0].amount, "BYN") : "—"}</div>
               <p>Номер документа: {overview?.transactions[0]?.id || "—"}</p>
               <button onClick={() => overview?.transactions[0]?.counterparty_name && void runQuery(`Подготовь повторный платёж поставщику ${overview.transactions[0].counterparty_name}`)} disabled={busy || apiStatus !== "ready" || !overview?.transactions[0]?.counterparty_name}>Найти исходный платёж</button>
-              <small className="od-note">Только предложение для проверки. Без отправки.</small>
+              <small className="od-note">Проверьте получателя, сумму и назначение перед подготовкой документа.</small>
             </section>
             <div className="od-safety"><strong>Контроль действий</strong><p>BLACKBOX проверяет параметры операций и формирует предложения. Платёжные действия требуют отдельного подтверждения.</p></div>
           </aside>
@@ -437,7 +437,7 @@ function App() {
             <button disabled={busy || apiStatus !== "ready" || !overview?.transactions[0]?.counterparty_name} onClick={() => void runQuery(`Подготовь повторный платёж поставщику ${overview?.transactions[0]?.counterparty_name}`)}>Проверить через BLACKBOX</button>
             <small className="od-note">Предложение не отправлено. Проверьте реквизиты перед подтверждением.</small>
           </section>
-          <div className="od-safety"><strong>Подтверждение</strong><p>Платёж можно будет отправить только после подключения write API и отдельной защищённой процедуры согласования.</p></div>
+          <div className="od-safety"><strong>Подтверждение</strong><p>Каждый платёжный документ требует проверки реквизитов и подтверждения уполномоченным пользователем.</p></div>
         </aside>
       </div>}
 
@@ -486,7 +486,7 @@ function App() {
             <strong>Допущения и ограничения</strong>
             {scenarioResult.assumptions.map(item => <p key={item}>• {item}</p>)}
           </div>
-          <small className="od-data-note">Расчёт ID: {scenarioResult.request_id}. Банковское состояние изменено: нет.</small>
+          <small className="od-data-note">Фактическое банковское состояние не изменено.</small>
         </div>}
       </section>}
     </main>
@@ -537,11 +537,11 @@ function AgentData({ data }: { data: Record<string, unknown> }) {
           <div className="od-preview-row"><span>Намерение</span><strong>{String(data.intent_label || "—")}</strong></div>
           <div className="od-preview-row"><span>Статус</span><strong>{String(data.status_label || "—")}</strong></div>
           {parameters.length > 0 && <div className="od-explain-parameters">
-            <small>ПАРАМЕТРЫ ЗАПРОСА</small>
+            <small>ПАРАМЕТРЫ ОПЕРАЦИИ</small>
             {parameters.map(item => <div className="od-preview-row" key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}
           </div>}
           {steps.length > 0 && <div className="od-explain-steps">
-            <small>ЦЕПОЧКА ИНСТРУМЕНТОВ</small>
+            <small>ВЫПОЛНЕННЫЕ ШАГИ</small>
             {steps.map((step, index) => <div className="od-explain-step" key={`${step.step}-${index}`}>
               <span>{step.step}. {step.label}</span>
               <strong>{step.result}</strong>
