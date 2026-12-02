@@ -162,7 +162,20 @@ function App() {
     setMessages(previous => [...previous, { id: `u-${Date.now()}`, role: "user", text: message }]);
     setBusy(true);
     try {
+      const explainCommand = /^(?:объясни|расскажи|покажи)\\s+(?:мне\\s+)?последн(?:ее|ий)\\s+(?:действие|шаг)\\??$/i.test(message)
+        || /^что\\s+ты\\s+сделал\\??$/i.test(message);
       const currentSession = await ensureSession();
+      if (explainCommand) {
+        const explanation = await api<AgentResponse>(
+          `/api/v1/activity/explain?session_id=${encodeURIComponent(currentSession)}`,
+        );
+        setMessages(previous => [...previous, {
+          id: `a-${Date.now()}`, role: "assistant",
+          text: explanation.assistant_message, status: "completed",
+          data: explanation.data ?? null,
+        }]);
+        return;
+      }
       const result = await api<AgentResponse>("/api/v1/chat/messages", {
         method: "POST",
         body: JSON.stringify({ session_id: currentSession, client_id: DEMO_CLIENT_ID, message }),
@@ -253,6 +266,7 @@ function App() {
             <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Покажи операции с 01.11.2026 по 30.11.2026")}>Операции за ноябрь</button>
             <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Покажи документы по ООО Дельта")}>Документы по Дельта</button>
             <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Подготовь повторный платёж поставщику ООО Эпсилон")}>Повтор платежа</button>
+            <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Объясни последнее действие")}>Объяснить последнее действие</button>
           </div>
           <div className="od-chat-log" aria-live="polite">
             {messages.map(item => <article className={`od-chat-message od-chat-message--${item.role}`} key={item.id}>
@@ -378,6 +392,41 @@ function BalancePanel({ overview }: { overview: Overview | null }) {
 }
 
 function AgentData({ data, sourceLabel }: { data: Record<string, unknown>; sourceLabel: string }) {
+  if (data.type === "action_explanation") {
+    const parameters = Array.isArray(data.parameters)
+      ? data.parameters as Array<{ label: string; value: string }>
+      : [];
+    const steps = Array.isArray(data.steps)
+      ? data.steps as Array<{ step: number; label: string; status: string; result: string }>
+      : [];
+    const sources = Array.isArray(data.sources) ? data.sources as string[] : [];
+    return <div className="od-agent-data od-action-explanation">
+      <div className="od-data-heading">РАЗБОР ПОСЛЕДНЕГО ДЕЙСТВИЯ</div>
+      {data.available === false
+        ? <small className="od-data-note">{String(data.summary || "История действий пока отсутствует.")}</small>
+        : <>
+          <div className="od-preview-row"><span>Намерение</span><strong>{String(data.intent_label || "—")}</strong></div>
+          <div className="od-preview-row"><span>Статус</span><strong>{String(data.status_label || "—")}</strong></div>
+          {parameters.length > 0 && <div className="od-explain-parameters">
+            <small>ПАРАМЕТРЫ ЗАПРОСА</small>
+            {parameters.map(item => <div className="od-preview-row" key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}
+          </div>}
+          {steps.length > 0 && <div className="od-explain-steps">
+            <small>ЦЕПОЧКА ИНСТРУМЕНТОВ</small>
+            {steps.map((step, index) => <div className="od-explain-step" key={`${step.step}-${index}`}>
+              <span>{step.step}. {step.label}</span>
+              <strong>{step.result}</strong>
+            </div>)}
+          </div>}
+          <div className="od-explain-sources">
+            <small>ИСТОЧНИКИ · {Number(data.source_count || 0)}</small>
+            <strong>{sources.length ? sources.join(" · ") : "Идентификаторы документов не зафиксированы"}</strong>
+          </div>
+          <small className="od-data-note">Workflow: {String(data.workflow_id || "—")} · Request: {String(data.request_id || "—")}</small>
+          <small className="od-data-note">{String(data.safety_note || "")}</small>
+        </>}
+    </div>;
+  }
   if (data.type === "financial_forecast") {
     return <div className="od-agent-data"><div className="od-data-grid">
       <div><small>ТЕКУЩИЙ ОСТАТОК</small><strong>{formatMoney(String(data.balance), String(data.currency || "BYN"))}</strong></div>
