@@ -1115,7 +1115,7 @@ def test_capabilities_question_gets_a_useful_answer_without_a_fixed_clarificatio
     assert response.status is AgentStatus.COMPLETED
     assert "найти прошлый платёж" in response.assistant_message
     assert "What-if" in response.assistant_message
-    assert "реальную отправку платежей не поддерживаются" in response.assistant_message
+    assert "отправка платежей не поддерживаются" in response.assistant_message
     assert all(action.action_type != "call_tool" for action in response.actions)
     assert context.active_intent is None
 

@@ -467,12 +467,12 @@ class AgentOrchestrator:
                     AgentStatus.COMPLETED,
                     _CAPABILITIES_FALLBACK,
                 )
-            return self._reply(
+            return self._clarification(
                 payload,
                 context,
-                AgentIntent.UNKNOWN,
-                AgentStatus.COMPLETED,
-                _GENERAL_FALLBACK,
+                None,
+                "Что вы хотите сделать: найти операцию, подготовить платёжный черновик или проверить финансовый сценарий?",
+                None,
             )
 
         if intent is AgentIntent.SEARCH_TRANSACTION:
