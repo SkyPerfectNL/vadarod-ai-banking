@@ -203,6 +203,25 @@ class DemoBankingAdapter:
                 return self._normalize_document(document)
         raise LookupError("Document not found for this client.")
 
+    async def get_document_for_repeat_payment(self, client_id: str, document_id: str) -> dict[str, Any]:
+        """Return a verified executed-document view with only the payer IBAN suffix."""
+        profile = self._assert_client(client_id)
+        if not re.fullmatch(r"\d{1,20}", str(document_id)):
+            raise ValueError("Document ID must be numeric.")
+        for document in self._client_documents(client_id):
+            if str(document.get("id")) != str(document_id):
+                continue
+            attributes = _attributes(document)
+            payer_account = attributes.get("COMMON_COLUMNS_CUSTOMER_ACCOUNT")
+            if not isinstance(payer_account, str) or not _IBAN_RE.fullmatch(payer_account):
+                raise ValueError("Source document has no valid payer account.")
+            if payer_account not in self._profile_accounts(profile):
+                raise PermissionError("Source document payer account is outside the authenticated client scope.")
+            result = self._normalize_document(document)
+            result["payer_account_suffix"] = payer_account[-4:]
+            return result
+        raise LookupError("Document not found for this client.")
+
     async def get_document_status(self, client_id: str, document_id: str) -> dict[str, Any]:
         document = await self.get_document(client_id, document_id)
         return {"id": document["id"], "status": document["status"]}

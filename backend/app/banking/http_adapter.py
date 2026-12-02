@@ -777,6 +777,25 @@ class BankingMockHttpAdapter:
                 return self._normalize_document(item)
         raise BankingApiError(404, "DOCUMENT_NOT_FOUND", "Документ не найден.")
 
+    async def get_document_for_repeat_payment(self, client_id: str, document_id: str) -> dict[str, Any]:
+        """Return an executed-document view with a verified, masked payer account suffix."""
+        if not isinstance(document_id, str) or not re.fullmatch(r"[0-9]{1,20}", document_id):
+            raise BankingApiError(400, "INVALID_DOCUMENT_ID", "Идентификатор документа имеет неверный формат.")
+        raw_documents = await self._fetch_document_pages(client_id, scan_all=True)
+        raw = next((item for item in raw_documents if str(item.get("id")) == document_id), None)
+        if raw is None:
+            raise BankingApiError(404, "DOCUMENT_NOT_FOUND", "Документ не найден.")
+        attributes = self._attributes(raw)
+        payer_account = attributes.get("COMMON_COLUMNS_CUSTOMER_ACCOUNT")
+        if not isinstance(payer_account, str) or not _IBAN_RE.fullmatch(payer_account):
+            raise BankingApiError(422, "SOURCE_ACCOUNT_UNAVAILABLE", "В исходном документе не удалось подтвердить счёт списания.")
+        profile = await self._get_profile(client_id)
+        if payer_account not in profile["accounts"]:
+            raise BankingApiError(403, "ACCOUNT_SCOPE_MISMATCH", "Счёт исходного документа не принадлежит клиенту текущей сессии.")
+        result = self._normalize_document(raw)
+        result["payer_account_suffix"] = payer_account[-4:]
+        return result
+
     async def get_document_status(self, client_id: str, document_id: str) -> dict[str, Any]:
         document = await self.get_document(client_id, document_id)
         return {"id": document["id"], "status": document["status"]}

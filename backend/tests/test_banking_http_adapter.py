@@ -223,6 +223,36 @@ def test_documents_are_reduced_and_sensitive_attributes_are_not_forwarded():
     run(client.aclose())
 
 
+def test_repeat_payment_source_exposes_only_verified_payer_account_suffix():
+    attributes = [
+        {"enumName": "COMMON_COLUMNS_DOC_DATE", "value": "10.11.2026"},
+        {"enumName": "COMMON_COLUMNS_AMOUNT", "value": "5000.00"},
+        {"enumName": "COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE", "value": "933"},
+        {"enumName": "COMMON_COLUMNS_CONTRAGENT", "value": "Synthetic Astra"},
+        {"enumName": "PAYMENT_PURPOSE", "value": "Invoice"},
+        {"enumName": "COMMON_COLUMNS_CUSTOMER_ACCOUNT", "value": OWNED_IBAN},
+    ]
+
+    def handler(request):
+        if request.url.path == f"/api/v1/clients/{CLIENT_ID}":
+            return httpx.Response(200, json=profile_payload())
+        if request.url.path == f"/api/v1/clients/{CLIENT_ID}/documents":
+            return httpx.Response(200, json=[{
+                "id": 20095191,
+                "attributes": attributes,
+                "docType": "PAYDOCBY",
+                "status": {"id": 17041, "name": "Исполнен"},
+            }])
+        raise AssertionError(f"Unexpected path: {request.url.path}")
+
+    adapter, client = make_adapter(handler)
+    result = run(adapter.get_document_for_repeat_payment(CLIENT_ID, "20095191"))
+
+    assert result["payer_account_suffix"] == "0010"
+    assert OWNED_IBAN not in json.dumps(result)
+    run(client.aclose())
+
+
 def test_documents_paginate_when_local_filter_is_needed():
     offsets = []
 

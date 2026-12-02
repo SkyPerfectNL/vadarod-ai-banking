@@ -31,6 +31,23 @@ type WhatIfResult = {
   banking_state_changed: boolean;
 };
 
+type HistoricalForecastResult = {
+  type: "historical_run_rate_forecast"; account_suffix: string; currency: string;
+  balance: string; historical_outflow: string; average_daily_outflow: string;
+  horizon_days: number; projected_outflow: string; projected_balance: string;
+  reserve_amount: string | null; reserve_status: string;
+  history_period: { from: string; to: string };
+  source_document_ids: string[]; document_count: number;
+  assumptions: string[]; banking_state_changed: boolean;
+};
+
+type ReviewPayment = {
+  id: string; status: string; amount: string; currency: string;
+  counterparty_name: string; counterparty_account_masked: string;
+  payer_account_masked: string; purpose: string; source_document_id?: string;
+  review_fingerprint: string; expires_at: string; version: number;
+};
+
 const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
 const API_BASE = (env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 const DEMO_TOKEN = env.VITE_VADAROD_DEMO_TOKEN || "";
@@ -181,6 +198,7 @@ function App() {
   const [scenarioBusy, setScenarioBusy] = useState(false);
   const [scenarioError, setScenarioError] = useState("");
   const [scenarioResult, setScenarioResult] = useState<WhatIfResult | null>(null);
+  const [paymentBusyId, setPaymentBusyId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     { id: "welcome", role: "assistant", text: "Я BLACKBOX, финансовый помощник VADAROD. Помогаю анализировать остатки и операции, проверять контрагентов, моделировать финансовые сценарии и подготавливать платёжные документы. Опишите задачу обычным языком." },
   ]);
@@ -269,6 +287,24 @@ function App() {
         }]);
         return;
       }
+      const asksForecast = /прогноз|спрогнозируй|оценк[ауы]\s+остатка/i.test(message);
+      if (asksForecast) {
+        const numericDays = /на\s+(7|14|30)\s*(?:дн(?:ей|я)?)/i.exec(message);
+        const horizonDays = numericDays
+          ? Number(numericDays[1])
+          : /две?\s+недел|двух\s+недел/i.test(message) ? 14
+            : /месяц|30\s*дн/i.test(message) ? 30 : 7;
+        const forecast = await api<HistoricalForecastResult>("/api/v1/forecasts/historical-run-rate", {
+          method: "POST",
+          body: JSON.stringify({ session_id: currentSession, horizon_days: horizonDays }),
+        });
+        setMessages(previous => [...previous, {
+          id: `a-${Date.now()}`, role: "assistant",
+          text: `По историческому темпу расходов расчётный остаток через ${horizonDays} дней составит ${formatMoney(forecast.projected_balance, forecast.currency)}. Это оценка, а не гарантированный прогноз.`,
+          status: "completed", data: forecast,
+        }]);
+        return;
+      }
       if (explainCommand) {
         const explanation = await api<AgentResponse>(
           `/api/v1/activity/explain?session_id=${encodeURIComponent(currentSession)}`,
@@ -314,6 +350,60 @@ function App() {
       }]);
       setApiError(messageText);
     } finally { setBusy(false); }
+  };
+
+  const createReviewDraft = async (source: ApiTransaction) => {
+    if (!source.id || paymentBusyId) return;
+    setPaymentBusyId(source.id);
+    try {
+      const currentSession = await ensureSession();
+      const result = await api<{ payment: ReviewPayment }>("/api/v1/payments/drafts/from-document", {
+        method: "POST",
+        body: JSON.stringify({ session_id: currentSession, source_document_id: source.id }),
+      });
+      setMessages(previous => [...previous, {
+        id: `a-${Date.now()}`, role: "assistant", status: "awaiting_confirmation",
+        text: "Внутренний черновик сохранён. Проверьте все реквизиты ниже. Его можно отклонить; банковская отправка не выполняется.",
+        data: { type: "payment_draft", payment: result.payment },
+      }]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Не удалось создать черновик для проверки.";
+      setMessages(previous => [...previous, {
+        id: `e-${Date.now()}`, role: "assistant", status: "failed",
+        text: `Черновик не создан: ${message}`,
+      }]);
+    } finally {
+      setPaymentBusyId(null);
+    }
+  };
+
+  const rejectReviewDraft = async (paymentId: string) => {
+    if (paymentBusyId) return;
+    setPaymentBusyId(paymentId);
+    try {
+      const result = await api<{ status: string; message: string }>(`/api/v1/payments/${encodeURIComponent(paymentId)}/reject`, {
+        method: "POST",
+        body: JSON.stringify({ reason: "user_rejected" }),
+      });
+      setMessages(previous => [
+        ...previous.map(item => {
+          if (item.data?.type !== "payment_draft") return item;
+          const payment = item.data.payment as ReviewPayment | undefined;
+          return payment?.id === paymentId
+            ? { ...item, data: { ...item.data, payment: { ...payment, status: result.status } } }
+            : item;
+        }),
+        { id: `a-${Date.now()}`, role: "assistant", status: "completed", text: result.message },
+      ]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Не удалось отклонить черновик.";
+      setMessages(previous => [...previous, {
+        id: `e-${Date.now()}`, role: "assistant", status: "failed",
+        text: `Отклонение не выполнено: ${message}`,
+      }]);
+    } finally {
+      setPaymentBusyId(null);
+    }
   };
 
   const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void runQuery(); };
@@ -385,6 +475,7 @@ function App() {
             <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Покажи документы по ООО Дельта")}>Документы по Дельта</button>
             <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Подготовь повторный платёж поставщику ООО Эпсилон")}>Повтор платежа</button>
             <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Объясни последнее действие")}>Объяснить последнее действие</button>
+            <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Построй прогноз остатка на 7 дней")}>Прогноз на 7 дней</button>
           </div>
           <div className="od-chat-log" aria-live="polite">
             {messages.map(item => <article className={`od-chat-message od-chat-message--${item.role}`} key={item.id}>
@@ -392,7 +483,7 @@ function App() {
               <div className="od-chat-body">
                 <div className="od-chat-meta">{item.role === "user" ? "ПОЛЬЗОВАТЕЛЬ" : item.role === "assistant" ? "BLACKBOX" : "СИСТЕМА"}{item.status && <span className={`od-result-status od-result-status--${item.status}`}>{resultStatusLabel(item.status)}</span>}</div>
                 <p>{item.text}</p>
-                {item.data && <AgentData data={item.data} />}
+                {item.data && <AgentData data={item.data} onCreateDraft={createReviewDraft} onRejectDraft={rejectReviewDraft} paymentBusyId={paymentBusyId} />}
               </div>
             </article>)}
             {busy && <div className="od-agent-thinking"><span /><span /><span /> BLACKBOX выполняет сценарий</div>}
@@ -509,7 +600,14 @@ function BalancePanel({ overview }: { overview: Overview | null }) {
   </section>;
 }
 
-function AgentData({ data }: { data: Record<string, unknown> }) {
+function AgentData({
+  data, onCreateDraft, onRejectDraft, paymentBusyId,
+}: {
+  data: Record<string, unknown>;
+  onCreateDraft: (source: ApiTransaction) => void;
+  onRejectDraft: (paymentId: string) => void;
+  paymentBusyId: string | null;
+}) {
   if (data.type === "what_if_simulation") {
     const assumptions = Array.isArray(data.assumptions) ? data.assumptions as string[] : [];
     const reserveStatus = String(data.reserve_status || "not_configured");
@@ -568,41 +666,44 @@ function AgentData({ data }: { data: Record<string, unknown> }) {
     </div><small className="od-data-note">В расчёт включены документы с подтверждённым направлением движения средств.</small></div>;
   }
   if (data.type === "forecast_inputs") return <div className="od-agent-data"><strong>Расчёт остановлен безопасно</strong><small className="od-data-note">Входных подтверждённых признаков для расчёта недостаточно.</small></div>;
+  if (data.type === "historical_run_rate_forecast") {
+    const assumptions = Array.isArray(data.assumptions) ? data.assumptions as string[] : [];
+    const ids = Array.isArray(data.source_document_ids) ? data.source_document_ids as string[] : [];
+    return <div className="od-agent-data od-forecast-card">
+      <div className="od-data-heading">ОЦЕНКА ОСТАТКА · ИСТОРИЧЕСКИЙ ТЕМП РАСХОДОВ</div>
+      <div className="od-preview-row"><span>Текущий остаток · счёт ···· {String(data.account_suffix || "—")}</span><strong>{formatMoney(String(data.balance), String(data.currency || "BYN"))}</strong></div>
+      <div className="od-preview-row"><span>Расходы за последние 30 дней</span><strong>{formatMoney(String(data.historical_outflow), String(data.currency || "BYN"))}</strong></div>
+      <div className="od-preview-row"><span>Средний расход в день</span><strong>{formatMoney(String(data.average_daily_outflow), String(data.currency || "BYN"))}</strong></div>
+      <div className="od-preview-row"><span>Оценка расходов на {String(data.horizon_days)} дн.</span><strong className="od-scenario-negative">−{formatMoney(String(data.projected_outflow), String(data.currency || "BYN"))}</strong></div>
+      <div className="od-preview-row"><span>Расчётный остаток</span><strong>{formatMoney(String(data.projected_balance), String(data.currency || "BYN"), true)}</strong></div>
+      <small className="od-data-note">Использовано исполненных документов: {Number(data.document_count || 0)} · {ids.join(", ")}</small>
+      {assumptions.map(item => <small className="od-data-note" key={item}>• {item}</small>)}
+      <small className="od-data-note">Расчёт не изменяет банковские данные.</small>
+    </div>;
+  }
   if (data.type === "payment_draft") {
-    const payment = data.payment as {
-      id?: string;
-      payment_status?: string;
-      amount?: string;
-      currency?: string;
-      counterparty_name?: string;
-      counterparty_account_masked?: string;
-      payer_account_masked?: string;
-      purpose?: string;
-      review_fingerprint?: string;
-      expires_at?: string;
-      version?: number;
-      submitted?: boolean;
-    } | undefined;
+    const payment = data.payment as ReviewPayment | undefined;
     const expiry = payment?.expires_at
-      ? new Intl.DateTimeFormat("ru-RU", {
-          dateStyle: "short", timeStyle: "short",
-        }).format(new Date(payment.expires_at))
+      ? new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" }).format(new Date(payment.expires_at))
       : "не указан";
-    const status = payment?.payment_status === "pending_confirmation"
-      ? "Ожидает проверки пользователем"
-      : payment?.payment_status || "не определён";
+    const pending = payment?.status === "pending_confirmation";
     return <div className="od-agent-data od-payment-preview">
-      <div className="od-data-heading">БАНКОВСКИЙ ЧЕРНОВИК ПОДГОТОВЛЕН</div>
+      <div className="od-data-heading">ЧЕРНОВИК СОХРАНЁН · ПРОВЕРКА РЕКВИЗИТОВ</div>
       <div className="od-preview-row"><span>Получатель</span><strong>{payment?.counterparty_name || "—"}</strong></div>
       <div className="od-preview-row"><span>Сумма</span><strong>{payment?.amount ? formatMoney(payment.amount, payment.currency || "BYN") : "—"}</strong></div>
       <div className="od-preview-row"><span>Счёт списания</span><strong>{payment?.payer_account_masked || "—"}</strong></div>
       <div className="od-preview-row"><span>Счёт получателя</span><strong>{payment?.counterparty_account_masked || "—"}</strong></div>
       <div className="od-preview-row"><span>Назначение</span><strong>{payment?.purpose || "—"}</strong></div>
-      <div className="od-preview-row"><span>Номер черновика</span><strong>{payment?.id || "—"}</strong></div>
-      <div className="od-preview-row"><span>Состояние</span><strong>{status}</strong></div>
+      <div className="od-preview-row"><span>Исходный документ</span><strong>{payment?.source_document_id || "—"}</strong></div>
+      <div className="od-preview-row"><span>Состояние</span><strong>{pending ? "Ожидает решения пользователя" : payment?.status || "не определено"}</strong></div>
       <div className="od-preview-row"><span>Срок проверки</span><strong>{expiry}</strong></div>
       <small className="od-data-note">Fingerprint версии: {payment?.review_fingerprint ? payment.review_fingerprint.slice(0, 24) + "…" : "не сформирован"}.</small>
-      <small className="od-data-note">Черновик подготовлен, но не подписан и не отправлен. Средства не списаны. Перед любым подтверждением пользователь должен сверить все реквизиты.</small>
+      <small className="od-data-note">Это внутренний черновик для проверки. Он не создан в банковском API, не подписан и не отправлен. Подтверждение и отправка отключены.</small>
+      {pending && payment?.id && <div className="od-payment-actions">
+        <button className="od-payment-reject" disabled={paymentBusyId === payment.id} onClick={() => onRejectDraft(payment.id)}>
+          {paymentBusyId === payment.id ? "Обрабатываю…" : "Отклонить черновик"}
+        </button>
+      </div>}
     </div>;
   }
   if (data.type === "payment_draft_preview") {
@@ -614,6 +715,12 @@ function AgentData({ data }: { data: Record<string, unknown> }) {
       <div className="od-preview-row"><span>Назначение</span><strong>{source?.purpose || "—"}</strong></div>
       <div className="od-preview-row"><span>Исходный документ</span><strong>{source?.id || "—"}</strong></div>
       <div className="od-preview-row"><span>Дата документа</span><strong>{source?.date ? source.date.split("-").reverse().join(".") : "—"}</strong></div>
+      <small className="od-data-note">Перед сохранением Backend повторно проверит исполненный статус, получателя и счёт списания.</small>
+      {source?.id && <div className="od-payment-actions">
+        <button className="od-payment-create" disabled={paymentBusyId === source.id} onClick={() => onCreateDraft(source)}>
+          {paymentBusyId === source.id ? "Проверяю реквизиты…" : "Создать черновик для проверки"}
+        </button>
+      </div>}
     </div>;
   }
   if (data.type === "transactions" && Array.isArray(data.transactions)) {

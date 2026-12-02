@@ -1,7 +1,8 @@
 import logging
 import os
 import re
-from decimal import Decimal, InvalidOperation
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import uuid4
 
 from fastapi import FastAPI, Query, Request
@@ -316,6 +317,23 @@ class RejectPaymentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     reason: str = Field(default="user_rejected", min_length=1, max_length=128)
+
+
+class PaymentDraftFromDocumentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    session_id: str = Field(min_length=1, max_length=128)
+    source_document_id: str = Field(pattern=r"^[0-9]{1,20}$")
+    account_suffix: str | None = Field(default=None, pattern=r"^[0-9]{4}$")
+
+
+class HistoricalForecastRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    session_id: str = Field(min_length=1, max_length=128)
+    horizon_days: int = Field(default=7, ge=1, le=30)
+    account_suffix: str | None = Field(default=None, pattern=r"^[0-9]{4}$")
+    reserve_amount: Decimal | None = Field(default=None, ge=Decimal("0"), max_digits=16, decimal_places=2)
 
 
 
@@ -1160,6 +1178,362 @@ async def chat(payload: ChatRequest, request: Request):
         "workflow_id": agent_response.workflow_id,
         "request_id": request_id,
     }
+
+@app.post("/api/v1/payments/drafts/from-document", status_code=201)
+async def create_reviewable_payment_draft(
+    payload: PaymentDraftFromDocumentRequest,
+    request: Request,
+):
+    """Create an internal review draft from a verified executed payment.
+
+    This endpoint does not call bank create/sign/send operations. It resolves
+    every payment field again from the authenticated client's banking data.
+    """
+    store: SQLiteStore = request.app.state.store
+    client_id = get_authenticated_client_id(request)
+    session = store.get_session(payload.session_id)
+    require_resource_owner(session["client_id"], client_id)
+    adapter = request.app.state.banking_adapter
+    request_id = get_request_id(request)
+
+    try:
+        source = await adapter.get_document_for_repeat_payment(client_id, payload.source_document_id)
+        if not isinstance(source, dict):
+            raise BackendError(status_code=502, code="BANKING_INVALID_RESPONSE", message="Банковский сервис вернул некорректный документ.")
+        source_status = source.get("status")
+        source_payer_suffix = source.get("payer_account_suffix")
+        if not isinstance(source_payer_suffix, str) or not re.fullmatch(r"[0-9]{4}", source_payer_suffix):
+            raise BackendError(status_code=422, code="SOURCE_ACCOUNT_UNAVAILABLE", message="В исходном документе не удалось подтвердить счёт списания.")
+        if payload.account_suffix and payload.account_suffix != source_payer_suffix:
+            raise BackendError(status_code=422, code="SOURCE_ACCOUNT_MISMATCH", message="Выбранный счёт не совпадает со счётом исходного платежа.")
+        if (
+            source.get("docType") != "PAYDOCBY"
+            or not isinstance(source_status, dict)
+            or source_status.get("name") != "Исполнен"
+        ):
+            raise BackendError(
+                status_code=422,
+                code="SOURCE_DOCUMENT_NOT_REUSABLE",
+                message="Повторный черновик можно подготовить только по исполненному платёжному поручению.",
+            )
+
+        counterparty_name = source.get("counterparty_name")
+        purpose = source.get("purpose")
+        currency = source.get("currency")
+        try:
+            amount = Decimal(str(source.get("amount")))
+            if not amount.is_finite() or amount <= 0:
+                raise InvalidOperation
+        except (InvalidOperation, TypeError, ValueError):
+            raise BackendError(status_code=502, code="BANKING_INVALID_RESPONSE", message="В исходном документе указана некорректная сумма.")
+
+        if (
+            not isinstance(counterparty_name, str)
+            or not counterparty_name.strip()
+            or not isinstance(purpose, str)
+            or not purpose.strip()
+            or currency not in {"BYN", "EUR", "USD", "RUB"}
+        ):
+            raise BackendError(status_code=422, code="SOURCE_DOCUMENT_INCOMPLETE", message="В исходном документе не хватает проверенных реквизитов для повтора.")
+
+        counterparties = await adapter.search_counterparties(client_id, counterparty_name)
+        exact_counterparties = [
+            item for item in counterparties
+            if isinstance(item, dict)
+            and str(item.get("name", "")).strip().casefold() == counterparty_name.strip().casefold()
+            and str(item.get("client_id")) == client_id
+        ]
+        if len(exact_counterparties) != 1:
+            raise BackendError(
+                status_code=409,
+                code="COUNTERPARTY_NOT_UNAMBIGUOUS",
+                message="Не удалось однозначно подтвердить получателя. Черновик не создан.",
+            )
+        counterparty = exact_counterparties[0]
+        counterparty_id = counterparty.get("counterparty_id")
+        counterparty_account = counterparty.get("account_masked")
+        if not isinstance(counterparty_id, str) or not isinstance(counterparty_account, str):
+            raise BackendError(status_code=502, code="BANKING_INVALID_RESPONSE", message="Банковский сервис вернул неполные реквизиты получателя.")
+
+        accounts = await adapter.list_accounts(client_id)
+        owned_accounts = [
+            item for item in accounts
+            if isinstance(item, dict)
+            and str(item.get("clientId")) == client_id
+            and isinstance(item.get("accountSuffix"), str)
+            and re.fullmatch(r"[0-9]{4}", item["accountSuffix"])
+            and isinstance(item.get("accountNumber"), str)
+            and re.fullmatch(r"[A-Z]{2}\*\*\.\.\.[0-9]{4}", item["accountNumber"])
+            and item["accountNumber"].endswith(item["accountSuffix"])
+        ]
+        selected_accounts = [
+            item for item in owned_accounts
+            if item["accountSuffix"] == source_payer_suffix
+        ]
+        if len(selected_accounts) != 1:
+            suffixes = ", ".join(sorted({item["accountSuffix"] for item in owned_accounts}))
+            raise BackendError(
+                status_code=409,
+                code="ACCOUNT_SELECTION_REQUIRED",
+                message="Укажите последние четыре цифры счёта списания."
+                + (f" Доступные варианты: {suffixes}." if suffixes else ""),
+            )
+        account = selected_accounts[0]
+        balance = await adapter.get_account_balance(client_id, account["accountSuffix"])
+        if (
+            not isinstance(balance, dict)
+            or str(balance.get("clientId")) != client_id
+            or not isinstance(balance.get("accountNumber"), str)
+            or not balance["accountNumber"].endswith(account["accountSuffix"])
+        ):
+            raise BackendError(status_code=502, code="BANKING_INVALID_RESPONSE", message="Не удалось подтвердить выбранный счёт списания.")
+        balance_currency = balance.get("currency")
+        balance_currency = balance_currency.get("alphaCode") if isinstance(balance_currency, dict) else None
+        if balance_currency != currency:
+            raise BackendError(status_code=422, code="CURRENCY_MISMATCH", message="Валюта исходного платежа не совпадает с валютой выбранного счёта.")
+    except BackendError:
+        raise
+    except BankingApiError as exc:
+        raise BackendError(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            retryable=exc.retryable,
+        ) from exc
+    except Exception as exc:
+        raise BackendError(
+            status_code=502,
+            code="BANKING_LOOKUP_FAILED",
+            message="Не удалось проверить исходный документ и банковские реквизиты. Черновик не создан.",
+            retryable=True,
+        ) from exc
+
+    payment_id = f"pay_{uuid4().hex}"
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(minutes=15)
+    ).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    draft = store.create_payment_draft(
+        payment_id=payment_id,
+        session_id=payload.session_id,
+        client_id=client_id,
+        source_document_id=payload.source_document_id,
+        payer_account_id=account["accountSuffix"],
+        payer_account_masked=account["accountNumber"],
+        counterparty_id=counterparty_id,
+        counterparty_name=counterparty_name.strip(),
+        counterparty_account_masked=counterparty_account,
+        amount=amount.quantize(Decimal("0.01")),
+        currency=currency,
+        purpose=purpose.strip(),
+        expires_at=expires_at,
+        request_id=request_id,
+    )
+    reviewed = store.mark_pending_confirmation(
+        draft.payment_id,
+        request_id=request_id,
+        actor="backend",
+    )
+    store.append_audit_event(
+        request_id=request_id,
+        session_id=payload.session_id,
+        event_type="PAYMENT_REVIEW_DETAILS_RETURNED",
+        actor="backend",
+        outcome="success",
+        resource_id=payment_id,
+        metadata={"version": reviewed.version, "review_fingerprint_present": bool(reviewed.review_fingerprint)},
+    )
+    return {
+        "payment": {
+            "id": reviewed.payment_id,
+            "status": reviewed.status,
+            "amount": reviewed.amount,
+            "currency": reviewed.currency,
+            "counterparty_name": reviewed.counterparty_name,
+            "counterparty_account_masked": reviewed.counterparty_account_masked,
+            "payer_account_masked": reviewed.payer_account_masked,
+            "purpose": reviewed.purpose,
+            "source_document_id": reviewed.source_document_id,
+            "review_fingerprint": reviewed.review_fingerprint,
+            "expires_at": reviewed.expires_at,
+            "version": reviewed.version,
+        },
+        "request_id": request_id,
+    }
+
+
+@app.post("/api/v1/forecasts/historical-run-rate")
+async def historical_run_rate_forecast(
+    payload: HistoricalForecastRequest,
+    request: Request,
+):
+    """Project balance using a 30-day historical executed outflow run-rate."""
+    store: SQLiteStore = request.app.state.store
+    client_id = get_authenticated_client_id(request)
+    session = store.get_session(payload.session_id)
+    require_resource_owner(session["client_id"], client_id)
+    request_id = get_request_id(request)
+    if payload.horizon_days not in {7, 14, 30}:
+        raise BackendError(
+            status_code=422,
+            code="INVALID_FORECAST_HORIZON",
+            message="Поддерживаются горизонты прогноза 7, 14 или 30 дней.",
+        )
+    adapter = request.app.state.banking_adapter
+    today = datetime.now(timezone.utc).date()
+    period_start = today - timedelta(days=29)
+
+    try:
+        accounts = await adapter.list_accounts(client_id)
+        owned_accounts = [
+            item for item in accounts
+            if isinstance(item, dict)
+            and str(item.get("clientId")) == client_id
+            and isinstance(item.get("accountSuffix"), str)
+            and re.fullmatch(r"[0-9]{4}", item["accountSuffix"])
+        ]
+        selected_accounts = (
+            [item for item in owned_accounts if item["accountSuffix"] == payload.account_suffix]
+            if payload.account_suffix
+            else owned_accounts if len(owned_accounts) == 1
+            else []
+        )
+        if len(selected_accounts) != 1:
+            raise BackendError(
+                status_code=409,
+                code="ACCOUNT_SELECTION_REQUIRED",
+                message="Укажите последние четыре цифры счёта для прогноза.",
+            )
+        suffix = selected_accounts[0]["accountSuffix"]
+        balance_data = await adapter.get_account_balance(client_id, suffix)
+        currency_data = balance_data.get("currency") if isinstance(balance_data, dict) else None
+        currency = currency_data.get("alphaCode") if isinstance(currency_data, dict) else None
+        if (
+            not isinstance(balance_data, dict)
+            or str(balance_data.get("clientId")) != client_id
+            or not isinstance(balance_data.get("accountNumber"), str)
+            or not balance_data["accountNumber"].endswith(suffix)
+            or not isinstance(currency, str)
+        ):
+            raise BackendError(status_code=502, code="BANKING_INVALID_RESPONSE", message="Не удалось подтвердить остаток выбранного счёта.")
+        balance = Decimal(str(balance_data.get("balance")))
+        if not balance.is_finite():
+            raise InvalidOperation
+        documents = await adapter.search_documents(
+            client_id,
+            {
+                "account": suffix,
+                "dateFrom": period_start.isoformat(),
+                "dateTo": today.isoformat(),
+            },
+        )
+    except BackendError:
+        raise
+    except BankingApiError as exc:
+        raise BackendError(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            retryable=exc.retryable,
+        ) from exc
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise BackendError(status_code=502, code="BANKING_INVALID_RESPONSE", message="Банковский сервис вернул некорректные данные для прогноза.") from exc
+    except Exception as exc:
+        raise BackendError(
+            status_code=502,
+            code="FORECAST_INPUTS_UNAVAILABLE",
+            message="Не удалось получить подтверждённые данные для расчёта прогноза.",
+            retryable=True,
+        ) from exc
+
+    if not isinstance(documents, list) or any(not isinstance(item, dict) for item in documents):
+        raise BackendError(status_code=502, code="BANKING_INVALID_RESPONSE", message="Банковский сервис вернул некорректную историю операций.")
+    unsupported = [item for item in documents if item.get("docType") != "PAYDOCBY"]
+    if unsupported:
+        raise BackendError(
+            status_code=422,
+            code="FORECAST_DIRECTION_UNCONFIRMED",
+            message="В истории есть документы с неподтверждённым направлением движения средств. Прогноз остановлен.",
+        )
+    executed = [
+        item for item in documents
+        if isinstance(item.get("status"), dict)
+        and item["status"].get("name") == "Исполнен"
+    ]
+    if not executed:
+        raise BackendError(
+            status_code=409,
+            code="INSUFFICIENT_HISTORY",
+            message="За последние 30 дней нет подтверждённых исполненных платежей для оценки темпа расходов.",
+        )
+    try:
+        amounts = [Decimal(str(item.get("amount"))) for item in executed]
+        if any(not amount.is_finite() or amount <= 0 for amount in amounts):
+            raise InvalidOperation
+        historical_outflow = sum(amounts, Decimal("0")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if not historical_outflow.is_finite() or historical_outflow <= 0:
+            raise InvalidOperation
+        daily_average = (historical_outflow / Decimal("30")).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP
+        )
+        projected_outflow = (
+            historical_outflow * Decimal(payload.horizon_days) / Decimal("30")
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        projected_balance = (balance - projected_outflow).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise BackendError(status_code=502, code="FORECAST_CALCULATION_FAILED", message="Не удалось рассчитать прогноз по истории операций.") from exc
+
+    reserve_status = (
+        "below_reserve" if payload.reserve_amount is not None and projected_balance < payload.reserve_amount
+        else "at_or_above_reserve" if payload.reserve_amount is not None
+        else "not_configured"
+    )
+    assumptions = [
+        "Оценка экстраполирует средний дневной объём исполненных платёжных поручений за последние 30 дней.",
+        "Будущие поступления и неподтверждённые обязательства не включены.",
+        "Это сценарная оценка по историческому темпу расходов, а не гарантированный прогноз остатка.",
+    ]
+    source_ids = [str(item.get("id")) for item in executed if item.get("id") is not None]
+    store.append_audit_event(
+        request_id=request_id,
+        session_id=payload.session_id,
+        event_type="HISTORICAL_RUN_RATE_FORECAST_CALCULATED",
+        actor="user",
+        outcome="success",
+        metadata={
+            "account_suffix": suffix,
+            "currency": currency,
+            "horizon_days": payload.horizon_days,
+            "historical_outflow": format(historical_outflow, ".2f"),
+            "projected_outflow": format(projected_outflow, ".2f"),
+            "projected_balance": format(projected_balance, ".2f"),
+            "source_document_count": len(source_ids),
+            "banking_state_changed": False,
+        },
+    )
+    return {
+        "type": "historical_run_rate_forecast",
+        "account_suffix": suffix,
+        "currency": currency,
+        "balance": format(balance, ".2f"),
+        "historical_outflow": format(historical_outflow, ".2f"),
+        "average_daily_outflow": format(daily_average, ".4f"),
+        "horizon_days": payload.horizon_days,
+        "projected_outflow": format(projected_outflow, ".2f"),
+        "projected_balance": format(projected_balance, ".2f"),
+        "reserve_amount": format(payload.reserve_amount, ".2f") if payload.reserve_amount is not None else None,
+        "reserve_status": reserve_status,
+        "history_period": {"from": period_start.isoformat(), "to": today.isoformat()},
+        "source_document_ids": source_ids,
+        "document_count": len(source_ids),
+        "assumptions": assumptions,
+        "banking_state_changed": False,
+        "request_id": request_id,
+    }
+
 
 @app.get("/api/v1/payments/{payment_id}")
 def get_payment(payment_id: str, request: Request):
