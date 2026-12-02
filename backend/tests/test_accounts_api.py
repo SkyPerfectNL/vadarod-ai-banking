@@ -71,20 +71,14 @@ def test_accounts_endpoint_fails_closed_when_adapter_returns_full_iban():
             }
         ]
     )
-    monkeypatch.setattr(app.state, "banking_adapter", adapter)
-    monkeypatch.setattr(
-        app.state,
-        "client_identity_resolver",
-        lambda request: request.headers.get("X-Test-Client"),
-        raising=False,
-    )
+    app.state.banking_adapter = adapter
+    app.state.client_identity_resolver = lambda request: request.headers.get("X-Test-Client")
 
     response = get_accounts({"X-Test-Client": CLIENT_ID})
 
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "BANKING_INVALID_RESPONSE"
     assert RAW_ACCOUNT not in response.text
-
 
 def test_accounts_endpoint_requires_trusted_client_identity():
     adapter = AccountsAdapter()
