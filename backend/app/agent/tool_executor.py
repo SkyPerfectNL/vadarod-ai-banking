@@ -27,7 +27,7 @@ class UnavailableBankingAdapter:
 
     async def _unavailable(self, *args, **kwargs):
         raise BankingAdapterUnavailable(
-            "Банковский Mock API не настроен. Запрос не отправлялся."
+            "Банковский сервис не подключён. Запрос не отправлялся."
         )
 
     get_client_profile = _unavailable
@@ -288,7 +288,7 @@ class ToolExecutor:
             return self._failure(
                 tool_call,
                 "BANKING_API_NOT_CONFIGURED",
-                "Банковский Mock API не настроен. Запрос не отправлялся.",
+                "Банковский сервис не подключён. Запрос не отправлялся.",
                 retryable=True,
             )
         except BankingApiError as exc:

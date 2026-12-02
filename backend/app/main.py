@@ -323,7 +323,7 @@ class WhatIfScenarioRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     session_id: str = Field(min_length=1, max_length=128)
-    additional_expense: Decimal = Field(gt=Decimal("0"), max_digits=16, decimal_places=2)
+    additional_expense: Decimal = Field(ge=Decimal("0"), max_digits=16, decimal_places=2)
     currency: str = Field(default="BYN", pattern=r"^(BYN|EUR|USD|RUB)$")
     reserve_amount: Decimal | None = Field(
         default=None, ge=Decimal("0"), max_digits=16, decimal_places=2
@@ -578,14 +578,9 @@ async def simulate_additional_expense(
     else:
         reserve_status = "at_or_above_reserve"
 
-    data_source = (
-        "Хакатон.rar"
-        if isinstance(adapter, DemoBankingAdapter)
-        else "подключённый банковский API"
-    )
     assumptions = [
         "Рассматривается одна дополнительная разовая трата на указанную сумму.",
-        "Будущие поступления и плановые списания не добавляются: в доступном наборе они не подтверждены.",
+        "Будущие поступления и плановые списания не включаются без подтверждённых документов.",
         "Расчёт является гипотетическим и не меняет банковский остаток или документы.",
         "Конвертация валют не выполняется.",
     ]
@@ -596,14 +591,13 @@ async def simulate_additional_expense(
         actor="user",
         outcome="success",
         metadata={
-            "scenario_type": "single_additional_expense",
+            "scenario_type": "no_additional_expense" if expense == 0 else "single_additional_expense",
             "additional_expense": format(expense, ".2f"),
             "currency": account_currency,
             "balance_before": format(balance, ".2f"),
             "balance_after_scenario": format(simulated_balance, ".2f"),
             "reserve_amount": format(reserve, ".2f") if reserve is not None else None,
             "reserve_status": reserve_status,
-            "data_source": data_source,
             "banking_state_changed": False,
         },
     )
@@ -618,7 +612,6 @@ async def simulate_additional_expense(
         "reserve_amount": format(reserve, ".2f") if reserve is not None else None,
         "reserve_status": reserve_status,
         "calculation": "остаток до сценария − дополнительная трата",
-        "data_source": data_source,
         "assumptions": assumptions,
         "banking_state_changed": False,
         "request_id": request_id,

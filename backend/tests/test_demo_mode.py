@@ -16,7 +16,7 @@ def test_demo_adapter_uses_hackathon_archive_client_and_account_data():
     accounts = asyncio.run(adapter.list_accounts(DEFAULT_CLIENT))
     balance = asyncio.run(adapter.get_account_balance(DEFAULT_CLIENT, "0011"))
     assert profile["client_id"] == DEFAULT_CLIENT
-    assert profile["name"] == "Индивидуальный предприниматель Петров Петр Сергеевич"
+    assert "name" not in profile
     assert profile["accounts_count"] == 1
     assert accounts == [{"accountNumber": "BY**...0011", "accountSuffix": "0011", "clientId": 2000000021}]
     assert balance["balance"] == "36750.00"
@@ -86,10 +86,9 @@ def test_tool_executor_uses_the_archive_adapter_for_all_seven_read_tools():
     assert [result.tool_name for result in results] == [item[0] for item in calls]
 
 
-def test_demo_overview_is_grounded_in_archive_snapshot():
+def test_demo_overview_returns_customer_facing_account_summary():
     overview = DemoBankingAdapter().get_overview(DEFAULT_CLIENT)
-    assert overview["mode"] == "hackathon_fixture"
-    assert overview["client"]["name"] == "Индивидуальный предприниматель Петров Петр Сергеевич"
+    assert overview["client"] == {"account_suffix": "0011"}
     assert overview["balance"] == "36750.00"
     assert overview["metrics"]["planned_documents"] == 0
-    assert overview["source"] == "Хакатон.rar"
+    assert "source" not in overview and "source_note" not in overview

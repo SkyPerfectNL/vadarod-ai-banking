@@ -12,7 +12,7 @@ type ApiTransaction = {
 type Transaction = { id: string; date: string; party: string; note: string; amount: number;
   direction?: "inflow" | "outflow"; status: string; ref: string };
 type Overview = {
-  mode: "hackathon_fixture"; client: { name: string; account_suffix: string };
+  client: { account_suffix: string };
   balance: string; currency: string;
   metrics: { inflows_month: string; outflows_month: string; period_net: string; planned_documents: number };
   transactions: ApiTransaction[]; updated_at: string;
@@ -27,8 +27,8 @@ type WhatIfResult = {
   balance_before: string; additional_expense: string; balance_after_scenario: string;
   delta: string; reserve_amount: string | null;
   reserve_status: "not_configured" | "below_reserve" | "at_or_above_reserve";
-  calculation: string; data_source: string; assumptions: string[];
-  banking_state_changed: boolean; request_id?: string;
+  calculation: string; assumptions: string[];
+  banking_state_changed: boolean;
 };
 
 const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
@@ -54,18 +54,24 @@ function parseWhatIfExpense(
   message: string,
   defaultCurrency: string,
 ): { amount: string; currency: string; reserve: string | null } | null {
+  // JavaScript's \w is ASCII-only. Russian verb endings need explicit Cyrillic ranges.
+  const expenseVerb = "(?:потрат[а-яё]*|трат[а-яё]*|расход[а-яё]*|спис[а-яё]*|добав[а-яё]*)";
   const isScenarioQuestion = /(?:что будет|если|что изменится|смогу ли|хватит ли)/i.test(message)
-    && /(?:потрат\w*|расход\w*|спис\w*|добав\w*)/i.test(message);
-  const isNegated = /\bне\s+(?:потрат\w*|расход\w*|спис\w*)/i.test(message);
-  const hasAmbiguousRuble = /\bруб\w*/i.test(message)
-    && !/(?:BYN|EUR|USD|RUB|белорусск\w*|российск\w*)/i.test(message);
-  if (!isScenarioQuestion || isNegated || hasAmbiguousRuble) return null;
+    && new RegExp(expenseVerb, "i").test(message);
+  const isNegated = new RegExp("(?:^|[^а-яё])не\\s+(?:(?:будем|станем|планируем|собираемся)\\s+)?" + expenseVerb, "i").test(message);
+  const hasAmbiguousRuble = /(?:^|[^а-яё])руб[а-яё]*/i.test(message)
+    && !/(?:BYN|EUR|USD|RUB|белорусск[а-яё]*|российск[а-яё]*)/i.test(message);
+  if (!isScenarioQuestion || hasAmbiguousRuble) return null;
 
-  const match = /(?:потрат\w*|расход\w*|спис\w*|добав\w*)\s+(?:ещ[её]\s+)?(?<amount>\d[\d \u00a0]*(?:[,.]\d{1,2})?)\s*(?<currency>BYN|EUR|USD|RUB|белорусск\w*\s+руб\w*|российск\w*\s+руб\w*|евро|доллар\w*)?/i.exec(message);
+  const match = new RegExp(
+    expenseVerb + "\\s+(?:ещ[а-яё]*\\s+)?(?<amount>\\d[\\d \u00a0]*(?:[,.]\\d{1,2})?)\\s*" +
+    "(?<currency>BYN|EUR|USD|RUB|белорусск[а-яё]*\\s+руб[а-яё]*|российск[а-яё]*\\s+руб[а-яё]*|евро|доллар[а-яё]*)?",
+    "i",
+  ).exec(message);
   if (!match?.groups?.amount) return null;
 
   const amount = match.groups.amount.replace(/[ \u00a0]/g, "").replace(",", ".");
-  if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+  if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isFinite(Number(amount)) || Number(amount) < 0 || (Number(amount) === 0 && !isNegated)) {
     return null;
   }
 
@@ -76,7 +82,7 @@ function parseWhatIfExpense(
   else if (rawCurrency === "ЕВРО") currency = "EUR";
   else if (rawCurrency.startsWith("ДОЛЛАР")) currency = "USD";
 
-  const reserveMatch = /(?:резерв|минимальный остаток)\s*(?:не ниже|в размере|:)?\s*(?<reserve>\d[\d \u00a0]*(?:[,.]\d{1,2})?)\s*(?<reserveCurrency>BYN|EUR|USD|RUB|белорусск\w*\s+руб\w*|российск\w*\s+руб\w*|евро|доллар\w*)?/i.exec(message);
+  const reserveMatch = /(?:резерв|минимальный остаток)\s*(?:не ниже|в размере|:)?\s*(?<reserve>\d[\d \u00a0]*(?:[,.]\d{1,2})?)\s*(?<reserveCurrency>BYN|EUR|USD|RUB|белорусск[а-яё]*\s+руб[а-яё]*|российск[а-яё]*\s+руб[а-яё]*|евро|доллар[а-яё]*)?/i.exec(message);
   const reserve = reserveMatch?.groups?.reserve
     ? reserveMatch.groups.reserve.replace(/[ \u00a0]/g, "").replace(",", ".")
     : null;
@@ -96,7 +102,7 @@ function parseWhatIfExpense(
   ) {
     return null;
   }
-  return { amount, currency, reserve };
+  return { amount: isNegated ? "0.00" : amount, currency, reserve };
 }
 
 function recoveryHint(message: string): string {
@@ -105,7 +111,7 @@ function recoveryHint(message: string): string {
     return "Проверьте точное написание контрагента, расширьте период поиска или снимите один из фильтров. Поиск не изменяет банковские документы.";
   }
   if (/не настроен|not configured/.test(normalized)) {
-    return "Следующий шаг: проверьте URL и учётные данные банковского Mock API. До его настройки данные из банковского источника недоступны.";
+    return "Следующий шаг: проверьте подключение банковского сервиса. До восстановления соединения финансовые данные недоступны.";
   }
   if (/таймаут|не ответил|временно недоступ/.test(normalized)) {
     return "Следующий шаг: проверьте доступность банковского API и повторите запрос чтения позже. Если выполнялось создание черновика, не повторяйте его до сверки статуса документа.";
@@ -143,14 +149,21 @@ function mapTransaction(item: ApiTransaction, index: number): Transaction {
     note: item.purpose || "Банковский документ",
     amount: direction === "outflow" ? -Math.abs(amount) : direction === "inflow" ? Math.abs(amount) : amount,
     direction, status: item.status?.name || "Получено",
-    ref: String(item.id || `DEMO-${index + 1}`),
+    ref: String(item.id || `ОПЕРАЦИЯ-${index + 1}`),
   };
 }
 
+function resultStatusLabel(status: string): string {
+  if (status === "completed") return "ВЫПОЛНЕНО";
+  if (status === "failed") return "ОШИБКА";
+  if (status === "needs_clarification") return "НУЖНО УТОЧНЕНИЕ";
+  return status.toUpperCase();
+}
+
 function statusLabel(status: ApiStatus): string {
-  if (status === "ready") return "АГЕНТ НА СВЯЗИ";
-  if (status === "connecting") return "ПОДКЛЮЧЕНИЕ";
-  if (status === "missing-token") return "DEMO НЕ ЗАПУЩЕН";
+  if (status === "ready") return "СИСТЕМА АКТИВНА";
+  if (status === "connecting") return "СОЕДИНЕНИЕ";
+  if (status === "missing-token") return "ТРЕБУЕТСЯ ПОДКЛЮЧЕНИЕ";
   return "НЕТ СОЕДИНЕНИЯ";
 }
 
@@ -169,9 +182,8 @@ function App() {
   const [scenarioError, setScenarioError] = useState("");
   const [scenarioResult, setScenarioResult] = useState<WhatIfResult | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
-    { id: "welcome", role: "assistant", text: "Я BLACKBOX, банковский помощник VADAROD. Могу найти операции, проверить остатки, разобрать историю платежей и подготовить повторный платёж по данным из архива хакатона. Сформулируйте задачу обычным языком." },
+    { id: "welcome", role: "assistant", text: "Я BLACKBOX, финансовый помощник VADAROD. Помогаю анализировать остатки и операции, проверять контрагентов, моделировать финансовые сценарии и подготавливать платёжные документы. Опишите задачу обычным языком." },
   ]);
-  const [sessionId, setSessionId] = useState("");
   const sessionRef = useRef("");
   const chatEndRef = useRef<HTMLDivElement>(null);
 
@@ -186,7 +198,6 @@ function App() {
       method: "POST", body: JSON.stringify({ client_id: DEMO_CLIENT_ID }),
     });
     sessionRef.current = session.session_id;
-    setSessionId(session.session_id);
     return session.session_id;
   };
 
@@ -195,19 +206,18 @@ function App() {
     const bootstrap = async () => {
       if (!DEMO_TOKEN) {
         setApiStatus("missing-token");
-        setApiError("Запустите проект через scripts/run-demo.sh: он создаст локальный токен и подключит интерфейс к backend.");
+        setApiError("Не удалось установить защищённое соединение с банковским сервисом.");
         return;
       }
       try {
         const health = await api<{ demo_mode?: boolean }>("/api/v1/health");
-        if (!health.demo_mode) throw new Error("Backend запущен без локального demo-режима.");
+        if (!health.demo_mode) throw new Error("Банковский контур временно недоступен.");
         const session = await api<{ session_id: string }>("/api/v1/chat/sessions", {
           method: "POST", body: JSON.stringify({ client_id: DEMO_CLIENT_ID }),
         });
         const data = await api<Overview>("/api/v1/demo/overview");
         if (!active) return;
         sessionRef.current = session.session_id;
-        setSessionId(session.session_id);
         setOverview(data);
         setTransactions(data.transactions.map(mapTransaction));
         setApiStatus("ready");
@@ -231,8 +241,8 @@ function App() {
     setMessages(previous => [...previous, { id: `u-${Date.now()}`, role: "user", text: message }]);
     setBusy(true);
     try {
-      const explainCommand = /^(?:объясни|расскажи|покажи)\\s+(?:мне\\s+)?последн(?:ее|ий)\\s+(?:действие|шаг)\\??$/i.test(message)
-        || /^что\\s+ты\\s+сделал\\??$/i.test(message);
+      const explainCommand = /^(?:объясни(?:ть)?|расскажи|покажи)\s+(?:мне\s+)?последн(?:ее|ий)\s+(?:действие|шаг)\??$/i.test(message)
+        || /^что\s+ты\s+сделал\??$/i.test(message);
       const currentSession = await ensureSession();
       const scenario = parseWhatIfExpense(message, overview?.currency || "BYN");
       if (scenario) {
@@ -246,10 +256,12 @@ function App() {
           }),
         });
         const responseText = (
-          `Сценарий рассчитан по источнику ${simulation.data_source}. ` +
-          `После дополнительной траты ${formatMoney(simulation.additional_expense, simulation.currency)} ` +
-          `остаток составит ${formatMoney(simulation.balance_after_scenario, simulation.currency, true)}. ` +
-          "Это гипотеза, банковские документы и остаток не изменяются."
+          "" +
+          (Number(simulation.additional_expense) === 0
+            ? "Дополнительная трата не производится. "
+            : `После дополнительной траты ${formatMoney(simulation.additional_expense, simulation.currency)} `) +
+          `Остаток ${Number(simulation.additional_expense) === 0 ? "останется" : "составит"} ${formatMoney(simulation.balance_after_scenario, simulation.currency, true)}. ` +
+          "Это сценарная оценка. Фактический остаток и банковские документы не изменяются."
         );
         setMessages(previous => [...previous, {
           id: `a-${Date.now()}`, role: "assistant",
@@ -342,7 +354,7 @@ function App() {
       </nav>
       <div className="od-header-right">
         <span className={`od-environment od-connection od-connection--${apiStatus}`}><i />{statusLabel(apiStatus)}</span>
-        <span className="od-avatar">VD</span><span className="od-user">Демо-компания</span>
+        <span className="od-avatar">VD</span><span className="od-user">Финансовый контур</span>
       </div>
     </header>
     <main className="od-main">
@@ -350,17 +362,17 @@ function App() {
         <div>
           <div className="od-overline">BLACKBOX <span>/</span> ИНТЕЛЛЕКТУАЛЬНЫЙ ФИНАНСОВЫЙ КОНТРОЛЬ</div>
           <h1>{view === "desk" ? "Обзор" : view === "activity" ? "Журнал операций" : view === "payments" ? "Платежи" : view === "simulator" ? "Сценарии" : "Аналитика"}</h1>
-          <p>{view === "desk" ? "Финансовая картина компании и AI-помощник." : view === "activity" ? "Движение средств по счёту из архива хакатона." : view === "payments" ? "Проверка платёжных сценариев без отправки в банк." : view === "simulator" ? "Гипотетические изменения остатка на основе проверенных банковских данных." : "История операций и доступные остатки."}</p>
+          <p>{view === "desk" ? "Финансовая картина организации и интеллектуальный помощник." : view === "activity" ? "Контроль движения средств и история банковских документов." : view === "payments" ? "Подготовка и контроль платёжных документов." : view === "simulator" ? "Оценка влияния финансовых решений на доступный остаток." : "Финансовые показатели и история операций."}</p>
         </div>
-        <div className="od-date">{overview?.client.name || "Профиль клиента из архива"}</div>
+        <div className="od-date">ФИНАНСОВЫЙ КОНТУР · {overview?.currency || "BYN"}</div>
       </div>
-      {apiError && <div className="od-api-alert"><strong>{apiStatus === "missing-token" ? "Локальный demo не запущен" : "Проблема соединения"}</strong><span>{apiError}</span></div>}
+      {apiError && <div className="od-api-alert"><strong>{apiStatus === "missing-token" ? "Требуется подключение" : "Проблема соединения"}</strong><span>{apiError}</span></div>}
 
       {view === "desk" && <>
         <section className="od-command">
           <div className="od-command-label">
             <div className="od-command-mark">B</div>
-            <div><strong>BLACKBOX · AI банковский агент</strong><small>Запросы выполняются backend-оркестратором. Банковские данные остаются в локальном demo-контуре.</small></div>
+            <div><strong>BLACKBOX · Финансовый помощник</strong><small>Анализ, моделирование и подготовка операций с контролем доступа и подтверждений.</small></div>
           </div>
           <form onSubmit={submit} className="od-command-form">
             <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Например: найди последний платёж поставщику..." disabled={busy || apiStatus !== "ready"} />
@@ -378,15 +390,15 @@ function App() {
             {messages.map(item => <article className={`od-chat-message od-chat-message--${item.role}`} key={item.id}>
               <div className="od-chat-avatar">{item.role === "user" ? "ВЫ" : item.role === "assistant" ? "B" : "i"}</div>
               <div className="od-chat-body">
-                <div className="od-chat-meta">{item.role === "user" ? "ПОЛЬЗОВАТЕЛЬ" : item.role === "assistant" ? "BLACKBOX" : "СИСТЕМА"}{item.status && <span className={`od-result-status od-result-status--${item.status}`}>{item.status}</span>}</div>
+                <div className="od-chat-meta">{item.role === "user" ? "ПОЛЬЗОВАТЕЛЬ" : item.role === "assistant" ? "BLACKBOX" : "СИСТЕМА"}{item.status && <span className={`od-result-status od-result-status--${item.status}`}>{resultStatusLabel(item.status)}</span>}</div>
                 <p>{item.text}</p>
-                {item.data && <AgentData data={item.data} sourceLabel={overview?.mode === "hackathon_fixture" ? "Источник: архив Хакатон.rar" : "Источник: банковский API"} />}
+                {item.data && <AgentData data={item.data} />}
               </div>
             </article>)}
             {busy && <div className="od-agent-thinking"><span /><span /><span /> BLACKBOX выполняет сценарий</div>}
             <div ref={chatEndRef} />
           </div>
-          <div className="od-chat-foot"><span>СЕССИЯ {sessionId ? sessionId.slice(0, 15).toUpperCase() : "СОЗДАЁТСЯ"}</span><span>ПЛАТЁЖИ НЕ ОТПРАВЛЯЮТСЯ</span></div>
+          <div className="od-chat-foot"><span>BLACKBOX · ФИНАНСОВЫЙ АССИСТЕНТ</span><span>КОНТРОЛЬ ПЕРЕД ДЕЙСТВИЕМ</span></div>
         </section>
 
         <div className="od-work-grid">
@@ -397,22 +409,22 @@ function App() {
           <aside className="od-rail">
             <BalancePanel overview={overview} />
             <section className="od-pending">
-              <div className="od-overline">DEMO-СЦЕНАРИЙ <b>01</b></div>
-              <h3>Повтор последнего платежа</h3><div className="od-pending-party">{overview?.transactions[0]?.counterparty_name || "Нет операций в архиве"}</div>
+              <div className="od-overline">ПЛАТЁЖНЫЕ ИНСТРУМЕНТЫ</div>
+              <h3>Повтор последнего платежа</h3><div className="od-pending-party">{overview?.transactions[0]?.counterparty_name || "Нет операций"}</div>
               <div className="od-pending-amount">{overview?.transactions[0]?.amount ? formatMoney(overview.transactions[0].amount, "BYN") : "—"}</div>
-              <p>Документ из архива: {overview?.transactions[0]?.id || "—"}</p>
+              <p>Номер документа: {overview?.transactions[0]?.id || "—"}</p>
               <button onClick={() => overview?.transactions[0]?.counterparty_name && void runQuery(`Подготовь повторный платёж поставщику ${overview.transactions[0].counterparty_name}`)} disabled={busy || apiStatus !== "ready" || !overview?.transactions[0]?.counterparty_name}>Найти исходный платёж</button>
-              <small className="od-note">Только предложение для проверки. Без отправки.</small>
+              <small className="od-note">Проверьте получателя, сумму и назначение перед подготовкой документа.</small>
             </section>
-            <div className="od-safety"><strong>Контроль действий</strong><p>Помощник читает тестовые данные из архива и формирует предложения. Подпись и отправка платежей отключены.</p></div>
+            <div className="od-safety"><strong>Контроль действий</strong><p>BLACKBOX проверяет параметры операций и формирует предложения. Платёжные действия требуют отдельного подтверждения.</p></div>
           </aside>
         </div>
       </>}
 
       {view === "activity" && <section className="od-ledger od-ledger-full">
-        <div className="od-section-head"><div><span className="od-overline">НАБОР ДАННЫХ ХАКАТОНА · BYN</span><h2>Операции компании</h2></div><label className="od-search"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Поиск по контрагенту или назначению" /></label></div>
+        <div className="od-section-head"><div><span className="od-overline">ОПЕРАЦИОННЫЙ ЖУРНАЛ · BYN</span><h2>Операции компании</h2></div><label className="od-search"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Поиск по контрагенту или назначению" /></label></div>
         <TransactionList rows={filtered} />
-        <div className="od-list-foot">Показано {filtered.length} из {transactions.length} операций <span>Источник: архив Хакатон.rar</span></div>
+        <div className="od-list-foot">Показано {filtered.length} из {transactions.length} операций</div>
       </section>}
 
       {view === "payments" && <div className="od-extra-grid od-payments-view">
@@ -423,13 +435,13 @@ function App() {
         <aside className="od-rail od-payment-rail">
           <section className="od-pending od-pending-feature">
             <div className="od-overline">ПОДГОТОВКА ЧЕРНОВИКА</div><h3>Повтор предыдущего платежа</h3>
-            <div className="od-pending-party">{overview?.transactions[0]?.counterparty_name || "Нет операций в архиве"}</div>
+            <div className="od-pending-party">{overview?.transactions[0]?.counterparty_name || "Нет операций"}</div>
             <div className="od-pending-amount">{overview?.transactions[0]?.amount ? formatMoney(overview.transactions[0].amount, "BYN") : "—"}</div>
-            <p>Последний документ из набора: {overview?.transactions[0]?.id || "—"}</p>
+            <p>Номер документа: {overview?.transactions[0]?.id || "—"}</p>
             <button disabled={busy || apiStatus !== "ready" || !overview?.transactions[0]?.counterparty_name} onClick={() => void runQuery(`Подготовь повторный платёж поставщику ${overview?.transactions[0]?.counterparty_name}`)}>Проверить через BLACKBOX</button>
-            <small className="od-note">На этом этапе создаётся только предложение. Банк не вызывается.</small>
+            <small className="od-note">Предложение не отправлено. Проверьте реквизиты перед подтверждением.</small>
           </section>
-          <div className="od-safety"><strong>Подтверждение</strong><p>Платёж можно будет отправить только после подключения write API и отдельной защищённой процедуры согласования.</p></div>
+          <div className="od-safety"><strong>Подтверждение</strong><p>Каждый платёжный документ требует проверки реквизитов и подтверждения уполномоченным пользователем.</p></div>
         </aside>
       </div>}
 
@@ -455,12 +467,12 @@ function App() {
           <div className="od-simulator-explainer">
             <span className="od-overline">КАК СЧИТАЕТ BLACKBOX</span>
             <strong>Текущий остаток − дополнительная трата = остаток после сценария</strong>
-            <p>Используется фактический остаток выбранного счёта. Это не прогноз денежных потоков: будущие поступления и плановые платежи в исходном архиве отсутствуют.</p>
+            <p>Расчёт учитывает текущий остаток и заданное изменение. Будущие поступления и обязательства учитываются только при наличии подтверждённых данных.</p>
             <p>Симуляция не создаёт платёжный документ, не обращается к операциям списания и не меняет банковские данные.</p>
           </div>
         </div>
         {scenarioResult && <div className="od-scenario-result">
-          <div className="od-overline">РЕЗУЛЬТАТ СЦЕНАРИЯ · ИСТОЧНИК: {scenarioResult.data_source}</div>
+          <div className="od-overline">РЕЗУЛЬТАТ СЦЕНАРИЯ</div>
           <div className="od-scenario-metrics">
             <div><small>ОСТАТОК ДО</small><strong>{formatMoney(scenarioResult.balance_before, scenarioResult.currency)}</strong></div>
             <div><small>ДОПОЛНИТЕЛЬНАЯ ТРАТА</small><strong className="od-scenario-negative">−{formatMoney(scenarioResult.additional_expense, scenarioResult.currency)}</strong></div>
@@ -478,26 +490,26 @@ function App() {
             <strong>Допущения и ограничения</strong>
             {scenarioResult.assumptions.map(item => <p key={item}>• {item}</p>)}
           </div>
-          <small className="od-data-note">Расчёт ID: {scenarioResult.request_id}. Банковское состояние изменено: нет.</small>
+          <small className="od-data-note">Фактическое банковское состояние не изменено.</small>
         </div>}
       </section>}
     </main>
-    <footer className="od-footer"><span>VADAROD · BLACKBOX</span><span>Локальный демонстрационный контур · данные из архива хакатона · отправка платежей отключена</span></footer>
+    <footer className="od-footer"><span>VADAROD · BLACKBOX</span><span>Финансовая платформа · Контроль доступа и операций</span></footer>
   </div>;
 }
 
 function BalancePanel({ overview }: { overview: Overview | null }) {
   return <section className="od-balance">
-    <div className="od-overline">ОСТАТОК ПО АРХИВУ</div>
+    <div className="od-overline">ДОСТУПНЫЙ ОСТАТОК</div>
     <div className="od-balance-value">{overview ? formatMoney(overview.balance, "").trim() : "—"}<small>{overview?.currency || "BYN"}</small></div>
-    <div className="od-balance-foot"><span>Счёт ···· {overview?.client.account_suffix || "0011"}</span><span>Архив хакатона</span></div>
+    <div className="od-balance-foot"><span>Счёт ···· {overview?.client.account_suffix || "—"}</span><span>Основной счёт</span></div>
     <div className="od-balance-rule" />
-    <div className="od-balance-pair"><span>Поступления в наборе</span><strong>{overview ? formatMoney(overview.metrics.inflows_month) : "—"}</strong></div>
+    <div className="od-balance-pair"><span>Поступления за период</span><strong>{overview ? formatMoney(overview.metrics.inflows_month) : "—"}</strong></div>
     <div className="od-balance-pair"><span>Расходы за период</span><strong>{overview ? formatMoney(overview.metrics.outflows_month) : "—"}</strong></div>
   </section>;
 }
 
-function AgentData({ data, sourceLabel }: { data: Record<string, unknown>; sourceLabel: string }) {
+function AgentData({ data }: { data: Record<string, unknown> }) {
   if (data.type === "what_if_simulation") {
     const assumptions = Array.isArray(data.assumptions) ? data.assumptions as string[] : [];
     const reserveStatus = String(data.reserve_status || "not_configured");
@@ -509,7 +521,6 @@ function AgentData({ data, sourceLabel }: { data: Record<string, unknown>; sourc
       {data.reserve_amount !== null && data.reserve_amount !== undefined && <div className={`od-scenario-status od-scenario-status--${reserveStatus}`}>
         {reserveStatus === "below_reserve" ? "Остаток окажется ниже заданного резерва." : "Заданный резерв сохраняется."}
       </div>}
-      <div className="od-explain-sources"><small>ИСТОЧНИК</small><strong>{String(data.data_source || "не указан")}</strong></div>
       {assumptions.map(item => <small className="od-data-note" key={item}>• {item}</small>)}
       <small className="od-data-note">Банковское состояние изменено: нет.</small>
     </div>;
@@ -530,21 +541,20 @@ function AgentData({ data, sourceLabel }: { data: Record<string, unknown>; sourc
           <div className="od-preview-row"><span>Намерение</span><strong>{String(data.intent_label || "—")}</strong></div>
           <div className="od-preview-row"><span>Статус</span><strong>{String(data.status_label || "—")}</strong></div>
           {parameters.length > 0 && <div className="od-explain-parameters">
-            <small>ПАРАМЕТРЫ ЗАПРОСА</small>
+            <small>ПАРАМЕТРЫ ОПЕРАЦИИ</small>
             {parameters.map(item => <div className="od-preview-row" key={item.label}><span>{item.label}</span><strong>{item.value}</strong></div>)}
           </div>}
           {steps.length > 0 && <div className="od-explain-steps">
-            <small>ЦЕПОЧКА ИНСТРУМЕНТОВ</small>
+            <small>ВЫПОЛНЕННЫЕ ШАГИ</small>
             {steps.map((step, index) => <div className="od-explain-step" key={`${step.step}-${index}`}>
               <span>{step.step}. {step.label}</span>
               <strong>{step.result}</strong>
             </div>)}
           </div>}
           <div className="od-explain-sources">
-            <small>ИСТОЧНИКИ · {Number(data.source_count || 0)}</small>
-            <strong>{sources.length ? sources.join(" · ") : "Идентификаторы документов не зафиксированы"}</strong>
+            <small>СВЯЗАННЫЕ ДОКУМЕНТЫ · {Number(data.source_count || 0)}</small>
+            <strong>{sources.length ? sources.join(" · ") : "Документы не привязаны к этому действию"}</strong>
           </div>
-          <small className="od-data-note">Workflow: {String(data.workflow_id || "—")} · Request: {String(data.request_id || "—")}</small>
           <small className="od-data-note">{String(data.safety_note || "")}</small>
         </>}
     </div>;
@@ -555,9 +565,46 @@ function AgentData({ data, sourceLabel }: { data: Record<string, unknown>; sourc
       <div><small>ПОСТУПЛЕНИЯ</small><strong className="od-data-positive">{formatMoney(String(data.known_inflows), String(data.currency || "BYN"))}</strong></div>
       <div><small>СПИСАНИЯ</small><strong>{formatMoney(String(data.known_outflows), String(data.currency || "BYN"))}</strong></div>
       <div><small>ПРОГНОЗНЫЙ ОСТАТОК</small><strong className="od-data-positive">{formatMoney(String(data.projected_balance), String(data.currency || "BYN"))}</strong></div>
-    </div><small className="od-data-note">Расчёт по синтетическим документам с явными признаками inflow/outflow и included_in_forecast.</small></div>;
+    </div><small className="od-data-note">В расчёт включены документы с подтверждённым направлением движения средств.</small></div>;
   }
   if (data.type === "forecast_inputs") return <div className="od-agent-data"><strong>Расчёт остановлен безопасно</strong><small className="od-data-note">Входных подтверждённых признаков для расчёта недостаточно.</small></div>;
+  if (data.type === "payment_draft") {
+    const payment = data.payment as {
+      id?: string;
+      payment_status?: string;
+      amount?: string;
+      currency?: string;
+      counterparty_name?: string;
+      counterparty_account_masked?: string;
+      payer_account_masked?: string;
+      purpose?: string;
+      review_fingerprint?: string;
+      expires_at?: string;
+      version?: number;
+      submitted?: boolean;
+    } | undefined;
+    const expiry = payment?.expires_at
+      ? new Intl.DateTimeFormat("ru-RU", {
+          dateStyle: "short", timeStyle: "short",
+        }).format(new Date(payment.expires_at))
+      : "не указан";
+    const status = payment?.payment_status === "pending_confirmation"
+      ? "Ожидает проверки пользователем"
+      : payment?.payment_status || "не определён";
+    return <div className="od-agent-data od-payment-preview">
+      <div className="od-data-heading">БАНКОВСКИЙ ЧЕРНОВИК ПОДГОТОВЛЕН</div>
+      <div className="od-preview-row"><span>Получатель</span><strong>{payment?.counterparty_name || "—"}</strong></div>
+      <div className="od-preview-row"><span>Сумма</span><strong>{payment?.amount ? formatMoney(payment.amount, payment.currency || "BYN") : "—"}</strong></div>
+      <div className="od-preview-row"><span>Счёт списания</span><strong>{payment?.payer_account_masked || "—"}</strong></div>
+      <div className="od-preview-row"><span>Счёт получателя</span><strong>{payment?.counterparty_account_masked || "—"}</strong></div>
+      <div className="od-preview-row"><span>Назначение</span><strong>{payment?.purpose || "—"}</strong></div>
+      <div className="od-preview-row"><span>Номер черновика</span><strong>{payment?.id || "—"}</strong></div>
+      <div className="od-preview-row"><span>Состояние</span><strong>{status}</strong></div>
+      <div className="od-preview-row"><span>Срок проверки</span><strong>{expiry}</strong></div>
+      <small className="od-data-note">Fingerprint версии: {payment?.review_fingerprint ? payment.review_fingerprint.slice(0, 24) + "…" : "не сформирован"}.</small>
+      <small className="od-data-note">Черновик подготовлен, но не подписан и не отправлен. Средства не списаны. Перед любым подтверждением пользователь должен сверить все реквизиты.</small>
+    </div>;
+  }
   if (data.type === "payment_draft_preview") {
     const source = data.source_document as ApiTransaction | undefined;
     return <div className="od-agent-data od-payment-preview">
@@ -567,7 +614,6 @@ function AgentData({ data, sourceLabel }: { data: Record<string, unknown>; sourc
       <div className="od-preview-row"><span>Назначение</span><strong>{source?.purpose || "—"}</strong></div>
       <div className="od-preview-row"><span>Исходный документ</span><strong>{source?.id || "—"}</strong></div>
       <div className="od-preview-row"><span>Дата документа</span><strong>{source?.date ? source.date.split("-").reverse().join(".") : "—"}</strong></div>
-      <small className="od-data-note">{sourceLabel}. Черновик не создан в банковской системе. Ничего не подтверждено и не отправлено.</small>
     </div>;
   }
   if (data.type === "transactions" && Array.isArray(data.transactions)) {
@@ -590,7 +636,7 @@ function AgentData({ data, sourceLabel }: { data: Record<string, unknown>; sourc
           <strong className="od-inline-result-amount">{item.direction ? formatMoney(item.direction === "outflow" ? -Number(item.amount) : Number(item.amount), item.currency || "BYN", true) : formatMoney(String(item.amount || "0"), item.currency || "BYN")}</strong>
         </div>)}
       {rows.length > 5 && <small className="od-data-note">И ещё {rows.length - 5} записей в журнале операций.</small>}
-      <small className="od-data-note">{sourceLabel}. Показаны дата, сумма, назначение, статус и идентификатор исходного документа.</small>
+      <small className="od-data-note">Показаны дата, сумма, назначение, статус и номер документа.</small>
     </div>;
   }
   if (data.type === "transaction" && data.transaction) {
@@ -602,7 +648,6 @@ function AgentData({ data, sourceLabel }: { data: Record<string, unknown>; sourc
       <div className="od-preview-row"><span>Документ</span><strong>{item.id || "—"}</strong></div>
       <div className="od-preview-row"><span>Статус</span><strong>{item.status?.name || "—"}</strong></div>
       <small className="od-data-note">Назначение: {item.purpose || "не указано"}</small>
-      <small className="od-data-note">{sourceLabel}</small>
     </div>;
   }
   return null;
@@ -627,14 +672,14 @@ function AnalyticsView({ overview }: { overview: Overview | null }) {
   const completedTotal = rows.reduce((sum, item) => sum + Math.abs(item.amount), 0);
   return <div className="od-analytics-view">
     <div className="od-metric-grid">
-      <section className="od-metric-card"><span className="od-overline">ПОСТУПЛЕНИЯ</span><strong>—</strong><span className="od-metric-muted">В архиве не представлены</span></section>
-      <section className="od-metric-card"><span className="od-overline">ИСПОЛНЕННЫЕ ПЛАТЕЖИ</span><strong>{formatMoney(completedTotal)}</strong><span className="od-metric-change">По документам из архива</span></section>
-      <section className="od-metric-card"><span className="od-overline">ПЛАНОВЫЕ ДОКУМЕНТЫ</span><strong>{overview?.metrics.planned_documents ?? "—"}</strong><span className="od-metric-muted">В исходном наборе отсутствуют</span></section>
+      <section className="od-metric-card"><span className="od-overline">ПОСТУПЛЕНИЯ</span><strong>—</strong><span className="od-metric-muted">Нет подтверждённых данных</span></section>
+      <section className="od-metric-card"><span className="od-overline">ИСПОЛНЕННЫЕ ПЛАТЕЖИ</span><strong>{formatMoney(completedTotal)}</strong><span className="od-metric-change">По исполненным документам</span></section>
+      <section className="od-metric-card"><span className="od-overline">ПЛАНОВЫЕ ДОКУМЕНТЫ</span><strong>{overview?.metrics.planned_documents ?? "—"}</strong><span className="od-metric-muted">Активные документы</span></section>
     </div>
     <section className="od-ledger od-chart-panel">
-      <div className="od-section-head"><div><span className="od-overline">АРХИВНЫЕ ЗАПИСИ</span><h2>История платёжных документов</h2></div><span className="od-view-tag">{rows.length} документов</span></div>
+      <div className="od-section-head"><div><span className="od-overline">ИСТОРИЯ ОПЕРАЦИЙ</span><h2>История платёжных документов</h2></div><span className="od-view-tag">{rows.length} документов</span></div>
       <TransactionList rows={rows} />
-      <p className="od-chart-footnote">В наборе для этого клиента представлены только исполненные платёжные поручения. Поступления и будущие плановые платежи в архиве отсутствуют, поэтому график денежных потоков и прогноз не строятся.</p>
+      <p className="od-chart-footnote">В текущем периоде доступны исполненные платёжные поручения. Прогноз денежных потоков строится только при наличии подтверждённых поступлений и плановых обязательств.</p>
     </section>
   </div>;
 }

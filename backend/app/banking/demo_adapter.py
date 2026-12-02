@@ -19,7 +19,7 @@ def _dataset() -> dict[str, Any]:
         payload = json.load(source)
     required = {"clients", "account_balances", "counterparties", "client_counterparties", "documents_by_client"}
     if not isinstance(payload, dict) or not required.issubset(payload):
-        raise RuntimeError("Hackathon banking fixture has an invalid structure.")
+        raise RuntimeError("Banking data has an invalid structure.")
     return payload
 
 def _attributes(document: dict[str, Any]) -> dict[str, Any]:
@@ -48,20 +48,20 @@ class DemoBankingAdapter:
 
     def __init__(self, client_id: str = "2000000021") -> None:
         if not re.fullmatch(r"\d{1,18}", str(client_id)):
-            raise ValueError("Demo client ID must be numeric.")
+            raise ValueError("Client ID must be numeric.")
         self.client_id = str(client_id)
         self._data = _dataset()
         self._clients = {str(item["id"]): item for item in self._data["clients"]}
         if self.client_id not in self._clients:
-            raise ValueError("Demo client ID is not present in the organisers' dataset.")
+            raise ValueError("Client profile is unavailable.")
 
     def _assert_client(self, client_id: str) -> dict[str, Any]:
         requested = str(client_id)
         if requested != self.client_id:
-            raise PermissionError("Requested client is outside the authenticated demo scope.")
+            raise PermissionError("Requested client is outside the authenticated scope.")
         profile = self._clients.get(requested)
         if profile is None:
-            raise LookupError("Client not found in the supplied dataset.")
+            raise LookupError("Client not found.")
         return profile
 
     def _client_documents(self, client_id: str) -> list[dict[str, Any]]:
@@ -76,7 +76,7 @@ class DemoBankingAdapter:
     async def get_client_profile(self, client_id: str) -> dict[str, Any]:
         profile = self._assert_client(client_id)
         branch = profile.get("branch") if isinstance(profile.get("branch"), dict) else {}
-        return {"client_id": str(profile["id"]), "name": profile.get("name"),
+        return {"client_id": str(profile["id"]),
                 "bank_name": branch.get("nameBic"),
                 "accounts_count": len(self._profile_accounts(profile))}
 
@@ -104,7 +104,7 @@ class DemoBankingAdapter:
                 if str(row["client_id"]) == str(client_id) and row["account_number"] == account]
         if len(rows) != 1:
             # Do not silently attach orphan balance rows to a different profile account.
-            raise LookupError("No unambiguous balance exists for this profile account in the source archive.")
+            raise LookupError("No unambiguous balance exists for this account.")
         amount = Decimal(str(rows[0]["balance"])).quantize(Decimal("0.01"))
         return {"accountNumber": _mask_iban(account), "clientId": int(client_id),
                 "currency": {"code": "933", "alphaCode": "BYN"}, "balance": format(amount, ".2f")}
@@ -231,11 +231,9 @@ class DemoBankingAdapter:
         period = max(dated)[:7] if dated else None
         period_docs = [item for item in normalized if period and item.get("date", "").startswith(period)]
         outflows = sum((Decimal(str(item["amount"])) for item in period_docs if item.get("amount")), Decimal("0"))
-        return {"mode": "hackathon_fixture",
-            "client": {"name": profile.get("name", "Клиент из архива"), "account_suffix": suffix},
+        return {"client": {"account_suffix": suffix},
             "balance": balance, "currency": "BYN",
             "metrics": {"inflows_month": "—", "outflows_month": format(outflows, ".2f"),
                         "period_net": "—", "planned_documents": 0},
             "transactions": normalized[:20], "updated_at": max(dated) if dated else "2026-11-23",
-            "source": "Хакатон.rar",
-            "source_note": "В архиве представлены исторические исполненные платёжные документы; будущих плановых платежей нет."}
+}

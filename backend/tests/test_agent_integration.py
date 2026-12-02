@@ -247,7 +247,7 @@ def test_chat_does_not_claim_success_when_banking_adapter_is_unconfigured(monkey
     assert response.status_code == 200
     assert response.json()["status"] == "failed"
     assert response.json()["data"] is None
-    assert "не настроен" in response.json()["assistant_message"]
+    assert "не подключён" in response.json()["assistant_message"]
     events = app.state.store.list_audit_events(session_id=session_id)
     assert any(event["event_type"] == "TOOL_CALL_STARTED" for event in events)
     assert any(event["event_type"] == "TOOL_CALL_FAILED" for event in events)
