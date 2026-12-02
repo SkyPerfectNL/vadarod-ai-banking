@@ -161,3 +161,12 @@ def test_extracts_latest_only_without_inventing_period(parser: AgentParser) -> N
 
     assert parsed.slots.latest_only is True
     assert parsed.slots.period is None
+
+
+
+def test_extracts_account_in_locative_case_and_forecast_period(parser: AgentParser) -> None:
+    parsed = parser.parse_text("Хватит ли денег на основном счёте до конца этого месяца?")
+
+    assert parsed.intent is AgentIntent.FINANCIAL_FORECAST
+    assert parsed.slots.account == "основном счёте"
+    assert parsed.slots.period == "до конца этого месяца"

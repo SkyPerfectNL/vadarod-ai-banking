@@ -169,9 +169,12 @@ class ToolExecutor:
                     client_id, args["query"]
                 )
             elif name is ToolName.SEARCH_DOCUMENTS:
-                items = await self._banking.search_documents(
-                    client_id, args["filters"]
-                )
+                filters = dict(args["filters"])
+                if intent is AgentIntent.PREPARE_REPEAT_PAYMENT:
+                    # A repeat-payment proposal must be based on a completed
+                    # historical transaction, never a future scheduled item.
+                    filters["latest_only"] = True
+                items = await self._banking.search_documents(client_id, filters)
             elif name is ToolName.GET_DOCUMENT:
                 items = [
                     await self._banking.get_document(

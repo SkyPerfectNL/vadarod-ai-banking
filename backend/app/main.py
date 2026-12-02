@@ -17,6 +17,8 @@ from vadarod_agent.models import AgentIntent, AgentStatus
 
 from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter
 from app.banking.http_adapter import BankingMockHttpAdapter
+from app.banking.demo_adapter import DemoBankingAdapter
+from app.core.demo_auth import configure_demo_auth
 from app.storage.sqlite import (
     PaymentExpired,
     SQLiteStore,
@@ -65,16 +67,28 @@ app.state.store = SQLiteStore.from_database_url(
     os.getenv("DATABASE_URL", "sqlite:///./vadarod.db")
 )
 app.state.orchestrator = AgentOrchestrator.from_env()
-# Enable the verified read-only organiser adapter only with deployment credentials.
-try:
-    app.state.banking_adapter = BankingMockHttpAdapter.from_env()
-except (KeyError, ValueError):
-    app.state.banking_adapter = UnavailableBankingAdapter()
+demo_client_id = configure_demo_auth(app)
+if demo_client_id is not None:
+    app.state.banking_adapter = DemoBankingAdapter(demo_client_id)
+else:
+    # Live upstream access is still opt-in and requires organiser credentials.
+    try:
+        app.state.banking_adapter = BankingMockHttpAdapter.from_env()
+    except (KeyError, ValueError):
+        app.state.banking_adapter = UnavailableBankingAdapter()
 app.state.tool_executor = ToolExecutor(app.state.banking_adapter)
 app.add_middleware(RequestIdMiddleware)
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "VADAROD_CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=cors_origins,
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
     expose_headers=["X-Request-ID"],
@@ -237,8 +251,21 @@ def health(request: Request):
         "persistence": "sqlite",
         "banking_api": "configured" if isinstance(request.app.state.banking_adapter, BankingMockHttpAdapter) else "not_configured",
         "payment_confirmation": "disabled",
+        "demo_mode": bool(getattr(request.app.state, "demo_mode", False)),
         "request_id": get_request_id(request),
     }
+
+
+@app.get("/api/v1/demo/overview")
+def demo_overview(request: Request):
+    authenticated_client_id = get_authenticated_client_id(request)
+    if not getattr(request.app.state, "demo_mode", False):
+        raise BackendError(
+            status_code=404,
+            code="RESOURCE_NOT_FOUND",
+            message="Запрошенный ресурс не найден.",
+        )
+    return request.app.state.banking_adapter.get_overview(authenticated_client_id)
 
 
 @app.post("/api/v1/chat/sessions", status_code=201)
@@ -393,7 +420,26 @@ async def chat(payload: ChatRequest, request: Request):
                 items = (result.data or {}).get("items", [])
                 tool_name = tool_call.tool_name.value
                 if tool_name == "search_documents":
-                    if len(items) == 1:
+                    if current_response.intent is AgentIntent.PREPARE_REPEAT_PAYMENT:
+                        if len(items) == 1:
+                            response_data = {
+                                "type": "payment_draft_preview",
+                                "source_document": items[0],
+                                "requires_human_review": True,
+                                "submitted": False,
+                            }
+                            assistant_message = (
+                                "Нашёл исходный платёж и сформировал предложение для повторения. "
+                                "Это только предварительный просмотр: банковский черновик не создан, "
+                                "средства не списывались и платёж не отправлялся."
+                            )
+                        elif not items:
+                            response_data = {"type": "transactions", "transactions": []}
+                            assistant_message = "Подходящий исходный платёж не найден. Ничего не подготовлено."
+                        else:
+                            response_data = {"type": "transactions", "transactions": items}
+                            assistant_message = f"Нашёл несколько операций ({len(items)}). Уточните исходный платёж."
+                    elif len(items) == 1:
                         response_data = {"type": "transaction", "transaction": items[0]}
                         assistant_message = "Нашёл одну операцию по указанным параметрам."
                     else:

@@ -80,3 +80,13 @@ authentication mechanism.
 
 Existing workflows are resumed only in their original session and for the same
 intent. Foreign or mismatched workflow IDs fail closed.
+
+
+## Local full-stack demonstration
+
+For the React UI, persistent AI sessions, local-only demo authentication and
+synthetic banking records, follow the repository-root **DEMO_QUICKSTART.md**.
+Start the complete stack with `./scripts/run-demo.sh`. This mode is restricted
+to `APP_ENV=development|demo`, uses a per-run bearer token, and must never be
+enabled in production. The demo adapter does not call the organiser's Banking
+Mock API. Payment preparation is preview-only; submission remains disabled.

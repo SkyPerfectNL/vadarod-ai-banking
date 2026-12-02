@@ -82,7 +82,7 @@ _LATEST_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _ACCOUNT_PATTERN = re.compile(
-    r"\b(?:основн\w*|текущ\w*|зарплатн\w*|сберегательн\w*)\s+сч[её]т(?:а|у|ом|ов)?\b"
+    r"\b(?:основн\w*|текущ\w*|зарплатн\w*|сберегательн\w*)\s+сч[её]т(?:а|у|е|ом|ов)?\b"
     r"|\bсч[её]т\s+(?:в\s+)?(?:BYN|EUR|USD|евро|долларах)\b",
     re.IGNORECASE,
 )

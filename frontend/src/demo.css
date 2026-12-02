@@ -1,0 +1,82 @@
+
+.od-connection{display:inline-flex;align-items:center;gap:7px;margin:0 12px 0 0;font-family:"IBM Plex Mono",monospace;font-size:8px;letter-spacing:.08em}
+.od-connection i{width:6px;height:6px;border-radius:50%;background:#c39a5a;box-shadow:0 0 0 3px #c39a5a1c}
+.od-connection--ready i{background:#397b58;box-shadow:0 0 0 3px #397b581c}
+.od-connection--error i,.od-connection--missing-token i{background:#b56e60;box-shadow:0 0 0 3px #b56e601c}
+.od-api-alert{display:flex;flex-direction:column;gap:5px;margin:0 0 18px;padding:12px 15px;border:1px solid #d6b7a3;background:#f8eee8;color:#76533f;font-size:10px;line-height:1.5}
+.od-api-alert strong{font-size:11px;color:#67432e}
+.od-command{padding-bottom:0}
+.od-command-label{align-items:center}
+.od-command-form button{transition:background .18s ease,color .18s ease}
+.od-command-form button:hover:not(:disabled){background:#e2eee4;color:#1b3c2c}
+.od-shortcuts{flex-wrap:wrap}
+.od-shortcuts button{transition:background .18s ease,border-color .18s ease,color .18s ease}
+.od-shortcuts button:disabled{opacity:.42;cursor:not-allowed}
+.od-shortcuts button:hover:not(:disabled){background:#355d4b;border-color:#819e8b;color:#fff}
+.od-chat-log{display:flex;flex-direction:column;gap:13px;max-height:390px;overflow:auto;margin-top:15px;padding:14px 0 6px;border-top:1px solid #496456;scrollbar-width:thin;scrollbar-color:#698575 transparent}
+.od-chat-message{display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;max-width:92%}
+.od-chat-message--user{align-self:flex-end;grid-template-columns:minmax(0,1fr) 26px}
+.od-chat-message--user .od-chat-avatar{grid-column:2;grid-row:1;background:#d3ded4;color:#264437}
+.od-chat-message--user .od-chat-body{grid-column:1;grid-row:1;padding:9px 11px;background:#365747}
+.od-chat-message--user .od-chat-meta{color:#c3d6c8;text-align:right}
+.od-chat-avatar{width:25px;height:25px;display:grid;place-items:center;border:1px solid #6c8c79;color:#e3ede5;font-family:"IBM Plex Mono",monospace;font-size:8px}
+.od-chat-body{min-width:0;padding:2px 0}
+.od-chat-meta{display:flex;align-items:center;gap:8px;margin-bottom:5px;color:#9eb5a5;font-family:"IBM Plex Mono",monospace;font-size:7px;letter-spacing:.08em}
+.od-chat-message p{margin:0;color:#e3ebe4;font-size:10px;line-height:1.58;white-space:pre-wrap;overflow-wrap:anywhere}
+.od-chat-message--user p{color:#f3f6f1}
+.od-result-status{padding:2px 5px;border:1px solid #668474;color:#d4e4d8;font-size:7px}
+.od-result-status--failed{border-color:#a66c61;color:#f0b2a8}
+.od-result-status--needs_clarification{border-color:#aa8e5e;color:#eed7a9}
+.od-agent-thinking{display:flex;align-items:center;gap:6px;color:#b4c6ba;font-size:9px}
+.od-agent-thinking span{width:4px;height:4px;border-radius:50%;background:#c1d5c6;animation:od-pulse .9s infinite alternate}
+.od-agent-thinking span:nth-child(2){animation-delay:.2s}
+.od-agent-thinking span:nth-child(3){animation-delay:.4s}
+@keyframes od-pulse{from{opacity:.35;transform:translateY(0)}to{opacity:1;transform:translateY(-3px)}}
+.od-chat-foot{display:flex;justify-content:space-between;gap:12px;padding:9px 0 11px;border-top:1px solid #496456;color:#9eb3a5;font-family:"IBM Plex Mono",monospace;font-size:7px;letter-spacing:.07em}
+.od-agent-data{margin-top:10px;padding:11px 12px;border:1px solid #4d6a5a;background:#223f33}
+.od-data-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.od-data-grid>div{display:flex;flex-direction:column;gap:4px}
+.od-data-grid small,.od-data-heading{color:#adc2b2;font-family:"IBM Plex Mono",monospace;font-size:7px;letter-spacing:.07em}
+.od-data-grid strong{color:#f1f5f0;font-family:"IBM Plex Mono",monospace;font-size:12px;font-weight:500;overflow-wrap:anywhere}
+.od-data-grid strong.od-data-positive{color:#bde2c7}
+.od-data-note{display:block;margin-top:9px;color:#b2c4b6;font-size:8px;line-height:1.5}
+.od-inline-results{display:grid;gap:7px}
+.od-inline-result,.od-preview-row{display:flex;justify-content:space-between;gap:12px;padding-bottom:6px;border-bottom:1px solid #496456;color:#dce7df;font-size:9px}
+.od-inline-result strong,.od-preview-row strong{color:#fff;font-family:"IBM Plex Mono",monospace;font-size:9px;font-weight:500;text-align:right}
+.od-data-heading{margin-bottom:9px}
+.od-payment-preview .od-preview-row{padding:8px 0}
+.od-empty{padding:30px 12px;color:#8a958d;text-align:center;font-size:10px}
+.od-chart-panel{padding-top:2px}
+.od-metric-card strong{display:block;margin-top:12px;color:#26382d;font-family:"IBM Plex Mono",monospace;font-size:19px;font-weight:500;letter-spacing:-.04em}
+.od-metric-card .od-metric-change,.od-metric-card .od-metric-muted{display:block;margin-top:7px;color:#74867a;font-size:9px}
+.od-metric-card .od-metric-change{color:#397151}
+.od-command-form input:disabled{opacity:.55}
+.od-table td{white-space:normal}
+.od-table .od-party{min-width:135px}
+@media(max-width:900px){
+ .od-header{padding:0 18px}.od-nav{gap:14px;margin-left:28px}
+ .od-main{padding:24px 18px 34px}.od-work-grid{grid-template-columns:minmax(0,1fr) 260px;gap:18px}
+ .od-header-right .od-user{display:none}
+}
+@media(max-width:680px){
+ .od-header{height:auto;min-height:58px;flex-wrap:wrap;padding:0 14px}
+ .od-brand{height:56px}.od-nav{order:3;width:100%;height:42px;gap:0;justify-content:space-between;margin:0}
+ .od-nav button{padding:0 8px;font-size:10px}
+ .od-header-right{margin-left:auto}.od-connection{font-size:7px}
+ .od-main{padding:20px 14px 28px}.od-page-head{align-items:flex-start;flex-direction:column;gap:8px}
+ .od-page-head h1{font-size:22px}.od-date{font-size:8px}
+ .od-command{padding:14px 13px 0}.od-command-label small{max-width:270px;line-height:1.45}
+ .od-command-form{height:auto;min-height:42px}.od-command-form button{width:96px;font-size:9px}
+ .od-shortcuts{align-items:flex-start}.od-shortcuts>span{width:100%;margin-bottom:2px}
+ .od-chat-log{max-height:420px}.od-chat-message{max-width:100%}
+ .od-work-grid{grid-template-columns:1fr;gap:18px;margin-top:20px}
+ .od-rail{display:grid;grid-template-columns:1fr;gap:0}
+ .od-balance,.od-pending{padding:15px 0}
+ .od-section-head{align-items:flex-start;flex-direction:column;padding-bottom:9px}
+ .od-search{width:100%}.od-table{min-width:670px}
+ .od-extra-grid{grid-template-columns:1fr!important}.od-payment-rail{display:block}
+ .od-metric-grid{grid-template-columns:1fr!important}
+ .od-data-grid{grid-template-columns:1fr 1fr}
+ .od-footer{padding:10px 14px;align-items:flex-start;flex-direction:column}
+ .od-chat-foot{font-size:6px}
+}

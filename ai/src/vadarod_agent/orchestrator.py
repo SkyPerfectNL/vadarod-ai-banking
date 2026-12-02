@@ -318,6 +318,16 @@ class AgentOrchestrator:
             filters = slots.model_dump(exclude_none=True)
             if "amount" in filters:
                 filters["amount"] = str(filters["amount"])
+            if slots.period:
+                date_range = _period_date_range(slots.period)
+                if date_range is None:
+                    return self._clarification(
+                        payload, context, intent,
+                        "Укажите точный период, например «с 01.11.2026 по 30.11.2026».",
+                        "period",
+                    )
+                filters.pop("period", None)
+                filters["dateFrom"], filters["dateTo"] = date_range
             return self._tool_response(
                 payload,
                 context,
