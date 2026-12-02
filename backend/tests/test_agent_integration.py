@@ -59,7 +59,7 @@ app.state.client_identity_resolver = lambda request: request.headers.get('X-Test
 client = SyncASGITestClient(app)
 
 
-def test_executor_rejects_tool_outside_backend_allowlist():
+def test_executor_requires_persisted_backend_context_for_payment_draft():
     call = ToolCall(
         tool_name=ToolName.CREATE_PAYMENT_DRAFT,
         arguments={
@@ -75,8 +75,7 @@ def test_executor_rejects_tool_outside_backend_allowlist():
         )
     )
     assert result.success is False
-    assert result.error.code == "TOOL_NOT_ALLOWED"
-
+    assert result.error.code == "PAYMENT_DRAFT_CONTEXT_REQUIRED"
 
 def test_executor_binds_tool_to_session_client():
     call = ToolCall(
