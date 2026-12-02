@@ -91,3 +91,63 @@ def test_accounts_endpoint_requires_trusted_client_identity():
     assert response.json()["error"]["code"] == "AUTHENTICATION_REQUIRED"
     assert adapter.calls == []
     app.state.client_identity_resolver = lambda request: request.headers.get("X-Test-Client")
+
+
+def test_accounts_endpoint_rejects_foreign_client_account_even_when_masked():
+    foreign_client_id = "2000000022"
+    adapter = AccountsAdapter(
+        [
+            {
+                "accountNumber": "BY**...0099",
+                "accountSuffix": "0099",
+                "clientId": int(foreign_client_id),
+            }
+        ]
+    )
+    app.state.banking_adapter = adapter
+    app.state.client_identity_resolver = lambda request: request.headers.get("X-Test-Client")
+
+    response = get_accounts({"X-Test-Client": CLIENT_ID})
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "BANKING_INVALID_RESPONSE"
+    assert response.json()["error"]["message"]
+    assert adapter.calls == [CLIENT_ID]
+    assert foreign_client_id not in response.text
+
+
+def test_accounts_endpoint_rejects_mismatched_mask_suffix():
+    adapter = AccountsAdapter(
+        [
+            {
+                "accountNumber": "BY**...0011",
+                "accountSuffix": "0099",
+                "clientId": int(CLIENT_ID),
+            }
+        ]
+    )
+    app.state.banking_adapter = adapter
+    app.state.client_identity_resolver = lambda request: request.headers.get("X-Test-Client")
+
+    response = get_accounts({"X-Test-Client": CLIENT_ID})
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "BANKING_INVALID_RESPONSE"
+    assert RAW_ACCOUNT not in response.text
+
+
+def test_accounts_endpoint_does_not_allow_request_to_override_authenticated_client():
+    adapter = AccountsAdapter()
+    app.state.banking_adapter = adapter
+    app.state.client_identity_resolver = lambda request: request.headers.get("X-Test-Client")
+
+    response = get_accounts(
+        {
+            "X-Test-Client": CLIENT_ID,
+            "X-Client-Id": "2000000022",
+        }
+    )
+
+    assert response.status_code == 200
+    assert adapter.calls == [CLIENT_ID]
+    assert response.json()["accounts"][0]["clientId"] == int(CLIENT_ID)
