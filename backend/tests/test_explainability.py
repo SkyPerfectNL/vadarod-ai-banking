@@ -181,6 +181,75 @@ def test_explain_last_action_prefers_explicit_tool_result_events():
     assert data["source_count"] == 2
 
 
+def test_explain_last_action_prefers_newer_what_if_scenario_over_previous_chat_action():
+    import time
+
+    session_id = _seed_session()
+    workflow_id = f"wf_{uuid4().hex}"
+    previous_request = f"req_{uuid4().hex}"
+    store = app.state.store
+    store.create_workflow(
+        workflow_id=workflow_id,
+        session_id=session_id,
+        intent="search_transaction",
+        status="completed",
+    )
+    store.update_workflow(workflow_id, result_refs=["20095201"], status="completed")
+    store.append_audit_event(
+        request_id=previous_request,
+        session_id=session_id,
+        event_type="USER_MESSAGE_RECEIVED",
+        actor="user",
+        outcome="accepted",
+        metadata={"message_length": 24},
+    )
+    store.append_audit_event(
+        request_id=previous_request,
+        session_id=session_id,
+        workflow_id=workflow_id,
+        event_type="AGENT_RESPONSE_CREATED",
+        actor="agent",
+        outcome="completed",
+        metadata={"intent": "search_transaction", "status": "completed"},
+    )
+
+    time.sleep(0.01)
+    scenario_request = f"req_{uuid4().hex}"
+    store.append_audit_event(
+        request_id=scenario_request,
+        session_id=session_id,
+        event_type="WHAT_IF_SCENARIO_CALCULATED",
+        actor="user",
+        outcome="success",
+        metadata={
+            "scenario_type": "single_additional_expense",
+            "additional_expense": "20000.00",
+            "currency": "BYN",
+            "balance_before": "36750.00",
+            "balance_after_scenario": "16750.00",
+            "reserve_amount": "5000.00",
+            "reserve_status": "at_or_above_reserve",
+            "data_source": "Хакатон.rar",
+            "banking_state_changed": False,
+        },
+    )
+
+    response = client.get(
+        f"/api/v1/activity/explain?session_id={session_id}"
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    data = body["data"]
+    assert data["intent"] == "what_if_simulation"
+    assert data["intent_label"] == "Моделирование What-if сценария"
+    assert data["request_id"] == scenario_request
+    assert data["data_source"] == "Хакатон.rar"
+    assert {"label": "Дополнительная трата", "value": "20000.00 BYN"} in data["parameters"]
+    assert "16750.00 BYN" in body["assistant_message"]
+    assert "не изменялись" in data["safety_note"]
+
+
 def test_explain_last_action_returns_clear_message_when_session_has_no_actions():
     session_id = _seed_session()
 
