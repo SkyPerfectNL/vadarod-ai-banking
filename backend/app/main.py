@@ -64,6 +64,38 @@ def _ensure_session_workflow(
         )
 
 
+def _payment_tool_is_authorized(stored_context, message: str, tool_call) -> bool:
+    """Require a persisted one-time user gate before any payment draft write."""
+    if not isinstance(stored_context, dict):
+        return False
+
+    attempt_id = stored_context.get("payment_attempt_id")
+    if not isinstance(attempt_id, str) or not attempt_id:
+        return False
+    if tool_call.tool_call_id != attempt_id:
+        return False
+
+    answer = " ".join(message.strip().casefold().replace("ё", "е").split())
+    confirmation_answers = {
+        "да", "подтверждаю", "подтвердить", "создавай", "создать", "yes"
+    }
+    retry_answers = {
+        "повтори", "повторить", "повтори создание", "повторить создание", "retry"
+    }
+
+    initial_confirmation = (
+        stored_context.get("payment_confirmation_pending") is True
+        and stored_context.get("payment_retry_pending") is not True
+        and answer in confirmation_answers
+    )
+    recovery_confirmation = (
+        stored_context.get("payment_retry_pending") is True
+        and stored_context.get("payment_confirmation_pending") is not True
+        and answer in retry_answers
+    )
+    return initial_confirmation or recovery_confirmation
+
+
 app = FastAPI(title="VADAROD AI Banking Agent API", version="0.1.0")
 app.state.store = SQLiteStore.from_database_url(
     os.getenv("DATABASE_URL", "sqlite:///./vadarod.db")
@@ -545,7 +577,11 @@ async def chat(payload: ChatRequest, request: Request):
     # Allocate the workflow before recording its first audit events so that
     # intent, clarification and tool events share one correlation identifier.
     if (
-        agent_response.status in {AgentStatus.NEEDS_CLARIFICATION, AgentStatus.AWAITING_CONFIRMATION}
+        agent_response.status in {
+            AgentStatus.NEEDS_CLARIFICATION,
+            AgentStatus.AWAITING_CONFIRMATION,
+            AgentStatus.AWAITING_RECOVERY_DECISION,
+        }
         or tool_action is not None
     ):
         workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
@@ -591,17 +627,24 @@ async def chat(payload: ChatRequest, request: Request):
             status="needs_clarification",
         )
 
-    if agent_response.status is AgentStatus.AWAITING_CONFIRMATION:
+    if agent_response.status in {
+        AgentStatus.AWAITING_CONFIRMATION,
+        AgentStatus.AWAITING_RECOVERY_DECISION,
+    }:
         if "payment_confirmation" in agent_response.required_fields:
             event_type = "PAYMENT_CONFIRMATION_REQUIRED"
             outcome = "awaiting_user_approval"
             step = "awaiting_confirmation"
+            workflow_status = "awaiting_confirmation"
         elif "payment_retry" in agent_response.required_fields:
             event_type = "PAYMENT_RETRY_REQUIRED"
             outcome = "awaiting_recovery_decision"
             step = "awaiting_retry_decision"
+            workflow_status = "awaiting_recovery_decision"
         else:
             event_type = None
+            workflow_status = "awaiting_confirmation"
+            step = "awaiting_confirmation"
         if event_type is not None:
             store.append_audit_event(
                 request_id=request_id,
@@ -617,13 +660,13 @@ async def chat(payload: ChatRequest, request: Request):
                 workflow_id=next_context.workflow_id,
                 session_id=payload.session_id,
                 intent=AgentIntent.PREPARE_NEW_PAYMENT.value,
-                initial_status="awaiting_confirmation",
+                initial_status=workflow_status,
             )
             store.update_workflow(
                 next_context.workflow_id,
                 collected_slots=next_context.collected_slots.model_dump(mode="json"),
                 current_step=step,
-                status="awaiting_confirmation",
+                status=workflow_status,
             )
 
     if (
@@ -676,6 +719,32 @@ async def chat(payload: ChatRequest, request: Request):
                 break
 
             tool_call = current_action.tool_call
+            payment_authorized = False
+            if tool_call.tool_name.value == "create_payment_draft":
+                payment_authorized = (
+                    current_response.intent is AgentIntent.PREPARE_NEW_PAYMENT
+                    and _payment_tool_is_authorized(
+                        stored_context,
+                        payload.message,
+                        tool_call,
+                    )
+                )
+                if not payment_authorized:
+                    store.append_audit_event(
+                        request_id=request_id,
+                        session_id=payload.session_id,
+                        workflow_id=workflow_id,
+                        event_type="PAYMENT_TOOL_BLOCKED_UNCONFIRMED",
+                        actor="backend",
+                        outcome="blocked",
+                        resource_id=tool_call.tool_call_id,
+                        metadata={"reason": "missing_or_mismatched_user_confirmation"},
+                    )
+                    raise BackendError(
+                        status_code=409,
+                        code="PAYMENT_CONFIRMATION_REQUIRED",
+                        message="Backend заблокировал создание черновика: нет подтверждённого согласия пользователя для этой попытки.",
+                    )
             store.update_workflow(
                 workflow_id,
                 collected_slots=current_context.collected_slots.model_dump(mode="json"),
@@ -717,6 +786,7 @@ async def chat(payload: ChatRequest, request: Request):
                 client_id=authenticated_client_id,
                 session_id=payload.session_id,
                 request_id=request_id,
+                payment_authorized=payment_authorized,
             )
             executed_tool_refs.append(result.tool_call_id)
             result_refs.extend(result.source_ids)
@@ -826,7 +896,7 @@ async def chat(payload: ChatRequest, request: Request):
                         "Черновик создан и сохранён. Проверьте сумму, получателя и назначение. "
                         "Подписание и отправка не выполнялись; средства не списаны."
                     )
-                    response_status = AgentStatus.AWAITING_CONFIRMATION
+                    response_status = AgentStatus.DRAFT_REVIEW_REQUIRED
                 else:
                     response_data = {"type": "accounts", "accounts": items}
                     assistant_message = f"Доступных счетов: {len(items)}."
@@ -932,7 +1002,11 @@ async def chat(payload: ChatRequest, request: Request):
         elif agent_response.status is AgentStatus.COMPLETED:
             workflow_status, current_step = "completed", "completed"
         elif agent_response.status is AgentStatus.AWAITING_CONFIRMATION:
-            workflow_status, current_step = "completed", "awaiting_confirmation"
+            workflow_status, current_step = "awaiting_confirmation", "awaiting_confirmation"
+        elif agent_response.status is AgentStatus.AWAITING_RECOVERY_DECISION:
+            workflow_status, current_step = "awaiting_recovery_decision", "awaiting_retry_decision"
+        elif agent_response.status is AgentStatus.DRAFT_REVIEW_REQUIRED:
+            workflow_status, current_step = "draft_review_required", "draft_review"
         elif agent_response.status is AgentStatus.FAILED:
             workflow_status, current_step = "failed", "failed"
         else:
