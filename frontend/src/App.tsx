@@ -58,14 +58,14 @@ function parseWhatIfExpense(
   const expenseVerb = "(?:потрат[а-яё]*|расход[а-яё]*|спис[а-яё]*|добав[а-яё]*)";
   const isScenarioQuestion = /(?:что будет|если|что изменится|смогу ли|хватит ли)/i.test(message)
     && new RegExp(expenseVerb, "i").test(message);
-  const isNegated = new RegExp("(?:^|\\s)не\\s+" + expenseVerb, "i").test(message);
+  const isNegated = new RegExp("(?:^|\s)не\s+" + expenseVerb, "i").test(message);
   const hasAmbiguousRuble = /\bруб[а-яё]*/i.test(message)
     && !/(?:BYN|EUR|USD|RUB|белорусск[а-яё]*|российск[а-яё]*)/i.test(message);
   if (!isScenarioQuestion || isNegated || hasAmbiguousRuble) return null;
 
   const match = new RegExp(
-    expenseVerb + "\\s+(?:ещ[а-яё]*\\s+)?(?<amount>\\d[\\d \u00a0]*(?:[,.]\\d{1,2})?)\\s*" +
-    "(?<currency>BYN|EUR|USD|RUB|белорусск[а-яё]*\\s+руб[а-яё]*|российск[а-яё]*\\s+руб[а-яё]*|евро|доллар[а-яё]*)?",
+    expenseVerb + "\s+(?:ещ[а-яё]*\s+)?(?<amount>\\d[\\d \u00a0]*(?:[,.]\\d{1,2})?)\s*" +
+    "(?<currency>BYN|EUR|USD|RUB|белорусск[а-яё]*\s+руб[а-яё]*|российск[а-яё]*\s+руб[а-яё]*|евро|доллар[а-яё]*)?",
     "i",
   ).exec(message);
   if (!match?.groups?.amount) return null;
@@ -237,8 +237,8 @@ function App() {
     setMessages(previous => [...previous, { id: `u-${Date.now()}`, role: "user", text: message }]);
     setBusy(true);
     try {
-      const explainCommand = /^(?:объясни(?:ть)?|расскажи|покажи)\\s+(?:мне\\s+)?последн(?:ее|ий)\\s+(?:действие|шаг)\\??$/i.test(message)
-        || /^что\\s+ты\\s+сделал\\??$/i.test(message);
+      const explainCommand = /^(?:объясни(?:ть)?|расскажи|покажи)\s+(?:мне\s+)?последн(?:ее|ий)\s+(?:действие|шаг)\\??$/i.test(message)
+        || /^что\s+ты\s+сделал\\??$/i.test(message);
       const currentSession = await ensureSession();
       const scenario = parseWhatIfExpense(message, overview?.currency || "BYN");
       if (scenario) {
