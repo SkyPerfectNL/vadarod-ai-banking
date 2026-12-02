@@ -241,3 +241,14 @@
  .od-table td{font-size:12px}
  .od-simulator-explainer>strong{font-size:19px}
 }
+
+/* Reviewable internal payment drafts and historical forecast cards. */
+.od-payment-actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:12px}
+.od-payment-actions button{min-height:40px;padding:0 14px;border:1px solid #214c37;background:#214c37;color:#fff;font-size:12px;font-weight:600;cursor:pointer;transition:background .18s ease,transform .18s ease}
+.od-payment-actions button:hover:not(:disabled){background:#2c6548;transform:translateY(-1px)}
+.od-payment-actions button:disabled{opacity:.55;cursor:not-allowed}
+.od-payment-actions .od-payment-reject{border-color:#b86a5c;background:#fff;color:#984b40}
+.od-payment-actions .od-payment-reject:hover:not(:disabled){background:#fff1ee}
+.od-forecast-card .od-preview-row:last-of-type strong{color:#214c37}
+.od-forecast-card .od-data-note{display:block;margin-top:8px;overflow-wrap:anywhere}
+@media(max-width:680px){.od-payment-actions button{width:100%;min-height:44px}}

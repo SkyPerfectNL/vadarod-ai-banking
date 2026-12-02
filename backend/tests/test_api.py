@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import httpx
 
+from app.banking.demo_adapter import DemoBankingAdapter
 from app.main import app
 
 
@@ -245,3 +246,86 @@ def test_validation_error_uses_common_envelope_without_echoing_input():
     assert body["error"]["code"] == "VALIDATION_ERROR"
     assert body["error"]["request_id"] == response.headers["X-Request-ID"]
     assert "sensitive-value-must-not-be-echoed" not in response.text
+
+
+def test_create_reviewable_payment_draft_from_executed_document_and_reject():
+    original_adapter = app.state.banking_adapter
+    app.state.banking_adapter = DemoBankingAdapter(CLIENT_ID)
+    session_id = f"sess_{uuid4().hex}"
+    app.state.store.create_session(session_id, CLIENT_ID)
+    try:
+        created = client.post(
+            "/api/v1/payments/drafts/from-document",
+            json={"session_id": session_id, "source_document_id": "20095200"},
+            headers={"X-Test-Client": CLIENT_ID},
+        )
+        assert created.status_code == 201
+        payment = created.json()["payment"]
+        assert payment["status"] == "pending_confirmation"
+        assert payment["amount"] == "5600.00"
+        assert payment["currency"] == "BYN"
+        assert payment["counterparty_name"] == "ООО Эпсилон"
+        assert payment["payer_account_masked"] == "BY**...0011"
+        assert payment["counterparty_account_masked"].startswith("BY**...")
+        assert payment["review_fingerprint"].startswith("sha256:")
+        assert payment["source_document_id"] == "20095200"
+
+        rejected = client.post(
+            f"/api/v1/payments/{payment['id']}/reject",
+            json={"reason": "user_rejected"},
+            headers={"X-Test-Client": CLIENT_ID},
+        )
+        assert rejected.status_code == 200
+        assert rejected.json()["status"] == "rejected"
+        assert app.state.store.get_payment_draft(payment["id"]).status == "rejected"
+        events = app.state.store.list_audit_events(session_id=session_id)
+        event_types = {event["event_type"] for event in events}
+        assert "PAYMENT_DRAFT_CREATED" in event_types
+        assert "PAYMENT_REVIEW_SHOWN" in event_types
+        assert "PAYMENT_REJECTED" in event_types
+    finally:
+        app.state.banking_adapter = original_adapter
+
+
+def test_payment_draft_rejects_foreign_session():
+    original_adapter = app.state.banking_adapter
+    app.state.banking_adapter = DemoBankingAdapter(CLIENT_ID)
+    foreign_session = f"sess_{uuid4().hex}"
+    app.state.store.create_session(foreign_session, "2000000020")
+    try:
+        response = client.post(
+            "/api/v1/payments/drafts/from-document",
+            json={"session_id": foreign_session, "source_document_id": "20095200"},
+            headers={"X-Test-Client": CLIENT_ID},
+        )
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "RESOURCE_NOT_FOUND"
+    finally:
+        app.state.banking_adapter = original_adapter
+
+
+def test_historical_run_rate_forecast_returns_numeric_traceable_projection():
+    original_adapter = app.state.banking_adapter
+    app.state.banking_adapter = DemoBankingAdapter(CLIENT_ID)
+    session_id = f"sess_{uuid4().hex}"
+    app.state.store.create_session(session_id, CLIENT_ID)
+    try:
+        response = client.post(
+            "/api/v1/forecasts/historical-run-rate",
+            json={"session_id": session_id, "horizon_days": 7, "account_suffix": "0011"},
+            headers={"X-Test-Client": CLIENT_ID},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["type"] == "historical_run_rate_forecast"
+        assert body["balance"] == "36750.00"
+        assert body["historical_outflow"] == "11360.75"
+        assert body["projected_outflow"] == "2650.84"
+        assert body["projected_balance"] == "34099.16"
+        assert body["document_count"] == 4
+        assert set(body["source_document_ids"]) == {"20095198", "20095199", "20095200", "20095201"}
+        assert body["banking_state_changed"] is False
+        events = app.state.store.list_audit_events(session_id=session_id)
+        assert any(event["event_type"] == "HISTORICAL_RUN_RATE_FORECAST_CALCULATED" for event in events)
+    finally:
+        app.state.banking_adapter = original_adapter

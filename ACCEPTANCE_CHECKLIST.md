@@ -6,8 +6,8 @@
 | MVP-01 | Natural-language chat | Complete/incomplete requests; ask required fields | UI + response |
 | MVP-02 | Multi-step chain | Output of one API call becomes input to next | workflow trace |
 | MVP-03 | Transaction search | Specific payment with date, amount, purpose, source | result card + source ID |
-| MVP-04 | Payment draft | Show details; wait for separate confirmation | review card + state |
-| MVP-05 | Forecast | Balance/history → numeric result with reasoning | forecast card |
+| MVP-04 | Payment draft | Create an internal review record from a verified executed document; show details; persist rejection; keep bank confirmation disabled | review card + SQLite state + audit events |
+| MVP-05 | Forecast | 30-day executed outflow history → 7/14/30-day run-rate estimate with numeric result, assumptions and source IDs | forecast card + audit event |
 | MVP-06 | Error/ambiguity | 500, empty result, vague request, invalid parameters | tests/screenshots |
 | MVP-07 | Explainability | “Why?” reconstructs data, steps and calculation | explanation + audit |
 
@@ -59,3 +59,13 @@
 The official brief allocates 100 points: functional completeness 28 (seven operations, up to 4 each); quality 24 (error/ambiguity handling 16, structured logging 8); explainability/transparency 26 (explanation 14, explanation under missing data/errors/ambiguity 12). Preserve the complete organiser scoring table when preparing the final judge checklist; the remaining 22 points are not reproduced here from the extracted brief text.
 
 **Critical:** any payment submission without explicit confirmation receives zero for the “Security and confirmation” criterion, regardless of other work.
+
+
+## Added basic acceptance flows
+- [x] Internal payment review record is created only from a verified executed `PAYDOCBY` source.
+- [x] Counterparty must resolve to exactly one record owned by the authenticated client.
+- [x] Payer account must be uniquely owned and currency-compatible.
+- [x] Review fields are masked, fingerprinted and expire after 15 minutes.
+- [x] User rejection is persisted and audited; no bank create/sign/send call is made.
+- [x] Historical run-rate estimate uses Decimal arithmetic and traceable executed document IDs.
+- [x] Forecast clearly excludes unconfirmed future inflows/outflows and is labelled as an indicative estimate.
