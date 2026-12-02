@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
-type View = "desk" | "activity" | "payments" | "analytics";
+type View = "desk" | "activity" | "payments" | "analytics" | "simulator";
 type ApiStatus = "connecting" | "ready" | "missing-token" | "error";
 type ApiTransaction = {
   id: string; date?: string | null; amount?: string | number | null;
@@ -22,6 +22,14 @@ type AgentResponse = { session_id: string; status: string; assistant_message: st
   workflow_id?: string | null; request_id?: string };
 type ChatMessage = { id: string; role: "user" | "assistant" | "system"; text: string;
   status?: string; data?: Record<string, unknown> | null };
+type WhatIfResult = {
+  type: "what_if_simulation"; account_suffix: string; currency: string;
+  balance_before: string; additional_expense: string; balance_after_scenario: string;
+  delta: string; reserve_amount: string | null;
+  reserve_status: "not_configured" | "below_reserve" | "at_or_above_reserve";
+  calculation: string; data_source: string; assumptions: string[];
+  banking_state_changed: boolean;
+};
 
 const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
 const API_BASE = (env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
@@ -86,6 +94,11 @@ function App() {
   const [apiStatus, setApiStatus] = useState<ApiStatus>(DEMO_TOKEN ? "connecting" : "missing-token");
   const [apiError, setApiError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [scenarioAmount, setScenarioAmount] = useState("20000");
+  const [scenarioReserve, setScenarioReserve] = useState("5000");
+  const [scenarioBusy, setScenarioBusy] = useState(false);
+  const [scenarioError, setScenarioError] = useState("");
+  const [scenarioResult, setScenarioResult] = useState<WhatIfResult | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     { id: "welcome", role: "assistant", text: "Я BLACKBOX, банковский помощник VADAROD. Могу найти операции, проверить остатки, разобрать историю платежей и подготовить повторный платёж по данным из архива хакатона. Сформулируйте задачу обычным языком." },
   ]);
@@ -174,6 +187,30 @@ function App() {
 
   const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void runQuery(); };
 
+  const runWhatIf = async () => {
+    if (scenarioBusy || apiStatus !== "ready") return;
+    setScenarioBusy(true);
+    setScenarioError("");
+    setScenarioResult(null);
+    try {
+      const currentSession = await ensureSession();
+      const result = await api<WhatIfResult>("/api/v1/simulations/what-if", {
+        method: "POST",
+        body: JSON.stringify({
+          session_id: currentSession,
+          additional_expense: scenarioAmount,
+          currency: overview?.currency || "BYN",
+          reserve_amount: scenarioReserve.trim() ? scenarioReserve : null,
+        }),
+      });
+      setScenarioResult(result);
+    } catch (error) {
+      setScenarioError(error instanceof Error ? error.message : "Не удалось рассчитать сценарий.");
+    } finally {
+      setScenarioBusy(false);
+    }
+  };
+
   return <div className="od-shell">
     <header className="od-header">
       <a className="od-brand" href="#" onClick={event => event.preventDefault()}><span>VADAROD</span><small>BLACKBOX</small></a>
@@ -182,6 +219,7 @@ function App() {
         <button className={view === "activity" ? "active" : ""} onClick={() => setView("activity")}>Операции</button>
         <button className={view === "payments" ? "active" : ""} onClick={() => setView("payments")}>Платежи</button>
         <button className={view === "analytics" ? "active" : ""} onClick={() => setView("analytics")}>Аналитика</button>
+        <button className={view === "simulator" ? "active" : ""} onClick={() => setView("simulator")}>Сценарии</button>
       </nav>
       <div className="od-header-right">
         <span className={`od-environment od-connection od-connection--${apiStatus}`}><i />{statusLabel(apiStatus)}</span>
@@ -192,8 +230,8 @@ function App() {
       <div className="od-page-head">
         <div>
           <div className="od-overline">BLACKBOX <span>/</span> ИНТЕЛЛЕКТУАЛЬНЫЙ ФИНАНСОВЫЙ КОНТРОЛЬ</div>
-          <h1>{view === "desk" ? "Обзор" : view === "activity" ? "Журнал операций" : view === "payments" ? "Платежи" : "Аналитика"}</h1>
-          <p>{view === "desk" ? "Финансовая картина компании и AI-помощник." : view === "activity" ? "Движение средств по счёту из архива хакатона." : view === "payments" ? "Проверка платёжных сценариев без отправки в банк." : "История операций и доступные остатки."}</p>
+          <h1>{view === "desk" ? "Обзор" : view === "activity" ? "Журнал операций" : view === "payments" ? "Платежи" : view === "simulator" ? "Сценарии" : "Аналитика"}</h1>
+          <p>{view === "desk" ? "Финансовая картина компании и AI-помощник." : view === "activity" ? "Движение средств по счёту из архива хакатона." : view === "payments" ? "Проверка платёжных сценариев без отправки в банк." : view === "simulator" ? "Гипотетические изменения остатка на основе проверенных банковских данных." : "История операций и доступные остатки."}</p>
         </div>
         <div className="od-date">{overview?.client.name || "Профиль клиента из архива"}</div>
       </div>
@@ -276,6 +314,53 @@ function App() {
       </div>}
 
       {view === "analytics" && <AnalyticsView overview={overview} />}
+
+      {view === "simulator" && <section className="od-ledger od-simulator">
+        <div className="od-section-head">
+          <div><span className="od-overline">WHAT-IF · МОДЕЛИРОВАНИЕ БЕЗ ИЗМЕНЕНИЯ БАНКА</span><h2>Что будет, если появится дополнительная трата?</h2></div>
+          <span className="od-view-tag">Счёт ···· {overview?.client.account_suffix || "—"}</span>
+        </div>
+        <div className="od-simulator-layout">
+          <div className="od-simulator-form">
+            <label htmlFor="scenario-expense">Дополнительная разовая трата · {overview?.currency || "BYN"}</label>
+            <input id="scenario-expense" type="number" min="0.01" step="0.01" value={scenarioAmount} onChange={event => setScenarioAmount(event.target.value)} />
+            <label htmlFor="scenario-reserve">Минимальный остаток, который нужно сохранить · {overview?.currency || "BYN"}</label>
+            <input id="scenario-reserve" type="number" min="0" step="0.01" value={scenarioReserve} onChange={event => setScenarioReserve(event.target.value)} placeholder="Не задавать резерв" />
+            <small>Счёт и валюта проверяются backend. Если оставить резерв пустым, будет рассчитан только новый остаток.</small>
+            <button onClick={() => void runWhatIf()} disabled={scenarioBusy || apiStatus !== "ready" || !scenarioAmount || Number(scenarioAmount) <= 0}>
+              {scenarioBusy ? "Рассчитываю…" : "Рассчитать сценарий"}
+            </button>
+            {scenarioError && <div className="od-scenario-error">{scenarioError}</div>}
+          </div>
+          <div className="od-simulator-explainer">
+            <span className="od-overline">КАК СЧИТАЕТ BLACKBOX</span>
+            <strong>Текущий остаток − дополнительная трата = остаток после сценария</strong>
+            <p>Используется фактический остаток выбранного счёта. Это не прогноз денежных потоков: будущие поступления и плановые платежи в исходном архиве отсутствуют.</p>
+            <p>Симуляция не создаёт платёжный документ, не обращается к операциям списания и не меняет банковские данные.</p>
+          </div>
+        </div>
+        {scenarioResult && <div className="od-scenario-result">
+          <div className="od-overline">РЕЗУЛЬТАТ СЦЕНАРИЯ · ИСТОЧНИК: {scenarioResult.data_source}</div>
+          <div className="od-scenario-metrics">
+            <div><small>ОСТАТОК ДО</small><strong>{formatMoney(scenarioResult.balance_before, scenarioResult.currency)}</strong></div>
+            <div><small>ДОПОЛНИТЕЛЬНАЯ ТРАТА</small><strong className="od-scenario-negative">−{formatMoney(scenarioResult.additional_expense, scenarioResult.currency)}</strong></div>
+            <div><small>ОСТАТОК ПОСЛЕ</small><strong>{formatMoney(scenarioResult.balance_after_scenario, scenarioResult.currency)}</strong></div>
+            <div><small>ЗАДАННЫЙ РЕЗЕРВ</small><strong>{scenarioResult.reserve_amount ? formatMoney(scenarioResult.reserve_amount, scenarioResult.currency) : "Не задан"}</strong></div>
+          </div>
+          <div className={`od-scenario-status od-scenario-status--${scenarioResult.reserve_status}`}>
+            {scenarioResult.reserve_status === "below_reserve"
+              ? "ВНИМАНИЕ: после этой траты остаток будет ниже заданного резерва."
+              : scenarioResult.reserve_status === "at_or_above_reserve"
+                ? "После этой траты остаток останется не ниже заданного резерва."
+                : "Резерв не задан. Показан только расчёт нового остатка."}
+          </div>
+          <div className="od-scenario-assumptions">
+            <strong>Допущения и ограничения</strong>
+            {scenarioResult.assumptions.map(item => <p key={item}>• {item}</p>)}
+          </div>
+          <small className="od-data-note">Расчёт ID: {scenarioResult.request_id}. Банковское состояние изменено: нет.</small>
+        </div>}
+      </section>}
     </main>
     <footer className="od-footer"><span>VADAROD · BLACKBOX</span><span>Локальный демонстрационный контур · данные из архива хакатона · отправка платежей отключена</span></footer>
   </div>;
