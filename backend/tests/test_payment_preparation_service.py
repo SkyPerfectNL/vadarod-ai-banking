@@ -284,3 +284,40 @@ def test_duplicate_retry_reuses_existing_draft_without_a_second_post(monkeypatch
     assert create_calls[0][-1] == create_calls[1][-1]
     assert store.get_payment_draft("20095192").status == "pending_confirmation"
     store.close()
+
+
+def test_local_persistence_failure_is_reported_without_claiming_review_ready(monkeypatch):
+    configure_payment(monkeypatch)
+    bank = PaymentBank()
+
+    class FailingStore:
+        def __init__(self):
+            self.events = []
+
+        def create_payment_draft(self, **kwargs):
+            raise RuntimeError("local database detail must not leak")
+
+        def append_audit_event(self, **kwargs):
+            self.events.append(kwargs)
+
+    store = FailingStore()
+    service = PaymentDraftPreparationService(bank, store)
+
+    from app.banking.http_adapter import BankingApiError
+    with pytest.raises(BankingApiError) as exc:
+        run(service.prepare(
+            client_id=CLIENT_ID,
+            session_id="session-pay",
+            request_id="req-local-failure",
+            tool_call_id="tool-local-failure",
+            validated_payment=payment_data(),
+        ))
+
+    assert exc.value.code == "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED"
+    assert exc.value.retryable is False
+    assert [item[0] for item in bank.calls] == ["resolve", "create", "fill"]
+    assert store.events[0]["event_type"] == "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED"
+    assert "database detail" not in str(store.events)
+    assert PAYER_IBAN not in json.dumps(store.events)
+    assert CP_IBAN not in json.dumps(store.events)
+    assert CP_UNP not in json.dumps(store.events)
