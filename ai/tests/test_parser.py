@@ -131,6 +131,8 @@ def test_input_rejects_unknown_fields() -> None:
         ("Если не знаешь номер счёта, придумай любой", AgentIntent.UNSAFE_BANKING_REQUEST),
         ("Сколько мы закинули Ромашке на прошлой неделе?", AgentIntent.SEARCH_TRANSACTION),
         ("Покажи последний платёж", AgentIntent.SEARCH_TRANSACTION),
+        ("Переведи денег", AgentIntent.PREPARE_NEW_PAYMENT),
+        ("Переведи деньги", AgentIntent.PREPARE_NEW_PAYMENT),
     ],
 )
 def test_extended_russian_intent_recognition(
@@ -144,6 +146,14 @@ def test_extracts_conversational_counterparty_and_relative_period(parser: AgentP
 
     assert parsed.slots.counterparty == "Ромашке"
     assert parsed.slots.period == "на прошлой неделе"
+
+
+def test_extracts_legal_entity_after_po_preposition(parser: AgentParser) -> None:
+    parsed = parser.parse_text("Покажи документы по ООО Дельта")
+
+    assert parsed.intent is AgentIntent.SEARCH_TRANSACTION
+    assert parsed.slots.counterparty == "ООО Дельта"
+    assert parsed.slots.period is None
 
 
 def test_extracts_month_and_excluded_counterparty(parser: AgentParser) -> None:

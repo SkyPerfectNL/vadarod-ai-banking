@@ -275,3 +275,62 @@ def test_upstream_conflict_is_preserved_as_a_safe_bank_conflict():
     assert exc.value.code == "BANKING_CONFLICT"
     assert "sensitive" not in str(exc.value)
     run(client.aclose())
+
+
+def test_create_draft_timeout_is_safe_and_never_automatically_retried():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, json=profile_payload())
+        assert request.method == "POST"
+        assert request.headers["X-Idempotency-Key"] == IDEMPOTENCY_KEY
+        raise httpx.ReadTimeout("upstream timeout with private response details")
+
+    adapter, client = make_adapter(handler)
+    with pytest.raises(BankingApiError) as exc:
+        run(adapter.create_payment_draft(
+            CLIENT_ID,
+            doc_type="PAYDOCBY",
+            service_type="MOBILE_CLIENT",
+            customer_creator_id=30700047,
+            idempotency_key=IDEMPOTENCY_KEY,
+        ))
+
+    assert exc.value.status_code == 504
+    assert exc.value.code == "BANKING_TIMEOUT"
+    assert exc.value.retryable is True
+    assert "private response details" not in str(exc.value)
+    assert [request.method for request in calls].count("POST") == 1
+    run(client.aclose())
+
+
+def test_create_draft_upstream_server_error_is_sanitized():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, json=profile_payload())
+        return httpx.Response(
+            500,
+            json={"error": {"code": "INTERNAL_SECRET", "message": "private bank data"}},
+        )
+
+    adapter, client = make_adapter(handler)
+    with pytest.raises(BankingApiError) as exc:
+        run(adapter.create_payment_draft(
+            CLIENT_ID,
+            doc_type="PAYDOCBY",
+            service_type="MOBILE_CLIENT",
+            customer_creator_id=30700047,
+            idempotency_key=IDEMPOTENCY_KEY,
+        ))
+
+    assert exc.value.status_code == 500
+    assert exc.value.code == "BANKING_INTERNAL_ERROR"
+    assert "private bank data" not in str(exc.value)
+    assert "INTERNAL_SECRET" not in str(exc.value)
+    assert [request.method for request in calls].count("POST") == 1
+    run(client.aclose())

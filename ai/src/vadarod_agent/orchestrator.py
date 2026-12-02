@@ -184,6 +184,11 @@ _BANKING_TEXT_PATTERN = re.compile(
 _CARD_NUMBER_PATTERN = re.compile(
     r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"
 )
+_NEGATIVE_MONEY_PATTERN = re.compile(
+    r"(?<![\w/])-\s*(?:\d{1,3}(?:[ \u00a0]\d{3})+|\d+)(?:[,.]\d{1,2})?\s*"
+    r"(?:BYN|EUR|USD|белорусск\w*\s+руб\w*|евро|доллар\w*|руб\w*\.?)",
+    re.IGNORECASE,
+)
 
 
 def _requires_local_understanding(payload: AgentInput, parsed: ParsedMessage) -> bool:
@@ -304,6 +309,20 @@ class AgentOrchestrator:
         intent = context.active_intent or AgentIntent.UNKNOWN
         slots = context.collected_slots
 
+        if (
+            intent in {AgentIntent.SEARCH_TRANSACTION, AgentIntent.PREPARE_NEW_PAYMENT}
+            and _NEGATIVE_MONEY_PATTERN.search(payload.message)
+        ):
+            corrected_slots = slots.model_copy(update={"amount": None, "currency": None})
+            context = context.model_copy(update={"collected_slots": corrected_slots})
+            return self._clarification(
+                payload,
+                context,
+                intent,
+                "Сумма должна быть положительной. Укажите корректную сумму и валюту, например «500 BYN».",
+                "amount",
+            )
+
         if intent is AgentIntent.UNKNOWN:
             return self._clarification(
                 payload,
@@ -386,12 +405,36 @@ class AgentOrchestrator:
             )
 
         if intent is AgentIntent.PREPARE_NEW_PAYMENT:
+            if slots.amount is None:
+                return self._clarification(
+                    payload, context, intent,
+                    "Какую сумму нужно перевести? Укажите положительную сумму и валюту, например «500 BYN».",
+                    "amount",
+                )
+            if slots.currency is None:
+                return self._clarification(
+                    payload, context, intent,
+                    "В какой валюте указана сумма? Поддерживаются BYN, EUR и USD.",
+                    "currency",
+                )
+            if not slots.counterparty:
+                return self._clarification(
+                    payload, context, intent,
+                    "Кому нужно перевести деньги? Укажите точное наименование получателя.",
+                    "counterparty",
+                )
+            if not slots.purpose:
+                return self._clarification(
+                    payload, context, intent,
+                    "Укажите назначение платежа.",
+                    "purpose",
+                )
             return self._reply(
                 payload,
                 context,
                 intent,
                 AgentStatus.FAILED,
-                "Я распознал запрос на новый платёж, но создание новых платёжных черновиков ещё не подключено. Могу помочь найти предыдущую операцию или подготовить повтор существующего платежа.",
+                "Параметры платежа собраны, но создание нового банковского черновика ещё не подключено. Ничего не создано и не отправлено.",
             )
 
         if intent is AgentIntent.PAYMENT_SUBMISSION_REQUEST:
@@ -530,7 +573,15 @@ class AgentOrchestrator:
                 if tool_result.error is not None
                 else "Банковский инструмент завершился ошибкой."
             )
-            return self._reply(payload, clean_context, intent, AgentStatus.FAILED, message)
+            explanation = (
+                f"{message} Запрос остановлен на шаге "
+                f"«{tool_result.tool_name.value}». Банковские данные не изменялись. "
+                "Проверьте параметры и повторите запрос позже либо обратитесь к оператору, "
+                "если ошибка повторяется."
+            )
+            return self._reply(
+                payload, clean_context, intent, AgentStatus.FAILED, explanation
+            )
 
         items = (tool_result.data or {}).get("items")
         if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
@@ -553,8 +604,13 @@ class AgentOrchestrator:
         if tool_result.tool_name is ToolName.SEARCH_DOCUMENTS:
             if not items:
                 return self._reply(
-                    payload, clean_context, intent, AgentStatus.COMPLETED,
-                    "По указанным условиям операций не найдено.",
+                    payload,
+                    clean_context,
+                    intent,
+                    AgentStatus.COMPLETED,
+                    "По указанным условиям операций не найдено. Проверьте написание контрагента, "
+                    "расширьте период или снимите один из фильтров. Поиск не изменяет банковские "
+                    "документы и остатки.",
                 )
             response = AgentResponse(
                 session_id=payload.session_id,
