@@ -55,12 +55,16 @@ function mapTransaction(item: ApiTransaction, index: number): Transaction {
   const dateLabel = date && !Number.isNaN(date.getTime())
     ? new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "short" }).format(date)
     : "Дата не указана";
+  // PAYDOCBY is the organiser's Belarusian payment-order document type:
+  // the client is the payer and the named counterparty is the beneficiary.
+  // This is a display classification only, never forecast evidence.
+  const direction = item.direction ?? (item.docType === "PAYDOCBY" ? "outflow" : undefined);
   return {
     id: String(item.id || index + 1), date: dateLabel,
     party: item.counterparty_name || "Контрагент не указан",
     note: item.purpose || "Банковский документ",
-    amount: item.direction === "outflow" ? -Math.abs(amount) : item.direction === "inflow" ? Math.abs(amount) : amount,
-    direction: item.direction, status: item.status?.name || "Получено",
+    amount: direction === "outflow" ? -Math.abs(amount) : direction === "inflow" ? Math.abs(amount) : amount,
+    direction, status: item.status?.name || "Получено",
     ref: String(item.id || `DEMO-${index + 1}`),
   };
 }
