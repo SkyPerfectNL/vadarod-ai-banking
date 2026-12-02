@@ -58,7 +58,7 @@ function parseWhatIfExpense(
   const expenseVerb = "(?:потрат[а-яё]*|расход[а-яё]*|спис[а-яё]*|добав[а-яё]*)";
   const isScenarioQuestion = /(?:что будет|если|что изменится|смогу ли|хватит ли)/i.test(message)
     && new RegExp(expenseVerb, "i").test(message);
-  const isNegated = new RegExp("\\bне\\s+" + expenseVerb, "i").test(message);
+  const isNegated = new RegExp("(?:^|\\s)не\\s+" + expenseVerb, "i").test(message);
   const hasAmbiguousRuble = /\bруб[а-яё]*/i.test(message)
     && !/(?:BYN|EUR|USD|RUB|белорусск[а-яё]*|российск[а-яё]*)/i.test(message);
   if (!isScenarioQuestion || isNegated || hasAmbiguousRuble) return null;
