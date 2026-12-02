@@ -127,3 +127,51 @@
  .od-scenario-metrics{grid-template-columns:1fr 1fr}
  .od-simulator-explainer>strong{font-size:16px}
 }
+
+
+/* Product readability pass: chat is a primary workspace, not a footnote. */
+.od-connection{font-size:10px}
+.od-api-alert{font-size:13px;line-height:1.6}
+.od-api-alert strong{font-size:14px}
+.od-chat-log{max-height:520px;gap:18px;padding:18px 0 10px}
+.od-chat-message{grid-template-columns:32px minmax(0,1fr);gap:12px;max-width:94%}
+.od-chat-message--user{grid-template-columns:minmax(0,1fr) 32px}
+.od-chat-avatar{width:32px;height:32px;font-size:10px}
+.od-chat-meta{font-size:10px;letter-spacing:.045em;margin-bottom:7px}
+.od-result-status{font-size:9px;padding:3px 7px}
+.od-chat-message p{font-size:15px;line-height:1.7}
+.od-agent-thinking{font-size:13px}
+.od-chat-foot{font-size:9px}
+.od-agent-data{padding:15px 16px;margin-top:12px}
+.od-data-grid{gap:16px}
+.od-data-grid small,.od-data-heading{font-size:10px}
+.od-data-grid strong{font-size:15px}
+.od-data-note{font-size:12px;line-height:1.6}
+.od-inline-result,.od-preview-row{font-size:13px;line-height:1.55}
+.od-inline-result strong,.od-preview-row strong{font-size:13px}
+.od-inline-result-copy>small{font-size:11px;line-height:1.55}
+.od-explain-parameters>small,.od-explain-steps>small,.od-explain-sources>small{font-size:10px}
+.od-explain-step>span,.od-explain-step>strong{font-size:12px;line-height:1.6}
+.od-explain-sources>strong{font-size:12px}
+.od-empty-results>strong{font-size:14px}
+.od-empty-results>small{font-size:12px;line-height:1.6}
+.od-date{font-size:10px;letter-spacing:.05em}
+.od-user{font-size:12px}
+.od-command-label small{font-size:12px;line-height:1.55}
+.od-command-form input{font-size:15px}
+.od-command-form button{font-size:12px}
+.od-shortcuts button{font-size:11px}
+.od-shortcuts>span{font-size:10px}
+.od-simulator-form label{font-size:13px}
+.od-simulator-form>small,.od-simulator-explainer p{font-size:12px;line-height:1.6}
+.od-simulator-form button{font-size:12px}
+.od-scenario-error,.od-scenario-status{font-size:12px;line-height:1.6}
+.od-scenario-metrics small{font-size:10px}
+.od-scenario-assumptions>strong{font-size:12px}
+.od-scenario-assumptions p{font-size:11px;line-height:1.6}
+@media(max-width:680px){
+ .od-chat-log{max-height:520px}
+ .od-chat-message p{font-size:14px}
+ .od-chat-meta{font-size:9px}
+ .od-data-grid strong{font-size:14px}
+}
