@@ -74,6 +74,45 @@ def _payment_tool_is_authorized(stored_context, message: str, tool_call) -> bool
         return False
     if tool_call.tool_call_id != attempt_id:
         return False
+    if stored_context.get("active_intent") != AgentIntent.PREPARE_NEW_PAYMENT.value:
+        return False
+
+    slots = stored_context.get("collected_slots")
+    arguments = getattr(tool_call, "arguments", None)
+    payment = arguments.get("validated_payment") if isinstance(arguments, dict) else None
+    if not isinstance(slots, dict) or not isinstance(payment, dict):
+        return False
+
+    approved_account = slots.get("account")
+    approved_counterparty = slots.get("counterparty")
+    approved_purpose = slots.get("purpose")
+    submitted_account = payment.get("account_id")
+    submitted_counterparty = payment.get("counterparty")
+    submitted_purpose = payment.get("purpose")
+    if (
+        not isinstance(approved_account, str)
+        or not re.fullmatch(r"\\d{4}", approved_account)
+        or submitted_account != approved_account
+        or not isinstance(approved_counterparty, str)
+        or not isinstance(submitted_counterparty, str)
+        or submitted_counterparty.strip().casefold() != approved_counterparty.strip().casefold()
+        or not isinstance(approved_purpose, str)
+        or not isinstance(submitted_purpose, str)
+        or submitted_purpose.strip() != approved_purpose.strip()
+        or payment.get("currency") != slots.get("currency")
+    ):
+        return False
+    try:
+        approved_amount = Decimal(str(slots.get("amount")))
+        submitted_amount = Decimal(str(payment.get("amount")))
+    except (InvalidOperation, TypeError, ValueError):
+        return False
+    if (
+        not approved_amount.is_finite()
+        or not submitted_amount.is_finite()
+        or approved_amount != submitted_amount
+    ):
+        return False
 
     answer = " ".join(message.strip().casefold().replace("ё", "е").split())
     confirmation_answers = {
