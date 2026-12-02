@@ -1,7 +1,10 @@
 # Organiser Banking Mock API mapping
 
-**Source:** the DOCX specifications in the supplied `Хакатон.rar` archive. The
-mapping below records the four read operations implemented by the adapter.
+**Source:** the organiser specifications transcribed from the supplied
+`Хакатон.rar` archive and the endpoint/response examples shared with Backend.
+The adapter implements the documented read operations and the two
+non-terminal draft operations (create and fill). Signing/submission remains
+disabled behind the human-confirmation boundary.
 All requests use HTTPS, JSON UTF-8 and JWT authentication.
 
 ## Common request headers
@@ -108,15 +111,91 @@ unauthorized; 403 forbidden; 404 client not found; 500 service/ABS error.
 - The adapter does not automatically retry any request. Read requests may be
   retried by a caller only under an explicit bounded policy.
 
-## Write operations deliberately not exposed
+## Draft write operations implemented by the Backend adapter
 
-The archive also documents `POST /api/v1/clients/{id}/documents` (create draft),
-`PATCH /api/v1/clients/{id}/documents/{documentId}` (fill draft) and
-`POST /api/v1/clients/{id}/documents/{documentId}/sign` (sign/send). They are
-not implemented in the read-only adapter and are not in the Backend tool
-allow-list. In particular, the AI cannot sign or submit a document. The
-separate human-controlled confirmation flow remains disabled until its own
-authorization and signature requirements are reviewed.
+These methods are backend capabilities only. They are **not registered as AI
+tools** and are not exposed as direct frontend-to-bank calls. The archive-backed
+demo adapter remains read-only.
+
+### Create document draft
+
+| Item | Contract |
+|---|---|
+| Method/path | `POST /api/v1/clients/{id}/documents` |
+| Required headers | `Authorization: Bearer <JWT>`, `X-Request-ID: <UUID>`, `X-Idempotency-Key: <UUID>`, `Content-Type: application/json; charset=utf-8` |
+| Request | `docType`, `serviceType`, `customerCreatorId` |
+| Supported values | `docType=PAYDOCBY`; `serviceType=MOBILE_CLIENT` or `INTERNET_CLIENT`; positive int64 creator id |
+| Success | `201 Created`, body `{"id": 20095192}`; `Location` is read and reduced to the expected relative document path |
+| Errors | 400 invalid JSON/header/type; 401 unauthorized; 403 creator has no rights; 404 client/creator not found; 409 same idempotency key with different request; 500 service error |
+
+The caller must supply a valid UUID idempotency key and a trusted creator id.
+The adapter checks that the target client exists before creating a document.
+It does not retry POST after a timeout; callers must reconcile using the same
+idempotency key instead of inventing a new one.
+
+### Fill/update document draft
+
+| Item | Contract |
+|---|---|
+| Method/path | `PATCH /api/v1/clients/{id}/documents/{documentId}` |
+| Required headers | `Authorization: Bearer <JWT>`, `X-Request-ID: <UUID>`, `Content-Type: application/json; charset=utf-8` |
+| Request | `attributes` array; optional `isFavorite` boolean |
+| Attribute shape | `{"enumName":"PAYMENT_PURPOSE","value":"..." }`; value may be string or null |
+| Clear value | `null` or empty string clears an attribute |
+| Success | `200 OK`, canonical document response reduced to safe fields |
+| Errors | 400 invalid JSON/duplicate enumName/read-only attribute; 401 unauthorized; 403 no edit permission; 404 client/document mismatch; 409 final/locked status; 422 invalid business value; 500 internal error |
+
+Only these mutable EAV keys are accepted: `PAYMENT_TYPE`,
+`PAYMENT_URGENCY`, `CHARGES_TYPE`, `COMMON_COLUMNS_DOC_DATE`,
+`COMMON_COLUMNS_DOC_NUMBER`, `COMMON_COLUMNS_CUSTOMER_ACCOUNT`,
+`COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE`, `COMMON_COLUMNS_AMOUNT`,
+`PAYMENT_PURPOSE`, `COMMON_COLUMNS_CONTRAGENT`,
+`COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER`,
+`COMMON_COLUMNS_CONTRAGENT_ACCOUNT`, `CONTRAGENT_BANK_NAME`,
+`COMMON_COLUMNS_CONTRAGENT_BANK_BIC` and
+`COMMON_COLUMNS_CONTRAGENT_BANK_COUNTRY_CODE`. System/reference/date-received
+fields are not writable. Duplicate `enumName` entries are rejected. The payer
+IBAN must belong to the requested client; beneficiary and payer account values
+are not returned from the write method. Amounts are positive decimal strings
+with exactly two fractional digits. The upstream service remains authoritative
+for final business validation and document state transitions.
+
+### Sign and submit — intentionally not callable
+
+The archive documents
+`POST /api/v1/clients/{id}/documents/{documentId}/sign`. Its required
+headers are `Authorization`, `X-Request-ID`, `X-Idempotency-Key` and
+`Content-Type`. The request includes `signerId`, `signType`
+(`GOS_ECP` or `OTP_SMS`), user-supplied Base64 `signature`, and
+`certificateSerial` where required for certificate signing. The example also
+contains `postClientSignerId`.
+
+The endpoint may cryptographically verify authority and pass the document to
+the bank's core system. It therefore remains **unimplemented, absent from the
+adapter protocol and absent from the AI tool allow-list**. The Backend does not
+fabricate signatures, OTPs, certificate serials or signer identity. The
+existing `POST /api/v1/payments/{payment_id}/confirm` remains disabled until
+a separate human-controlled confirmation/signature design is approved.
+
+## Document status values supplied in the archive
+
+The source lists the display states `Черновик`, `Принят банком`,
+`Исполнен` and `Отклонен`. Endpoint examples additionally show IDs
+17010 (`Готов к подписанию`), 17015 (`Ожидает вторую подпись`),
+17020 (`Принят банком`) and 17041 (`Исполнен`). These are recorded as
+example values only; no undocumented ID-to-state mapping is invented. The
+upstream status is preserved as the authoritative current state.
+
+## Response-shape compatibility
+
+The specification describes array responses for documents/counterparties and
+a single profile response. The examples in the archive text also wrap these as
+`{"documents":[...]}`, `{"counterparties":[...]}` and
+`{"clients":[...]}`. The adapter accepts either documented array/object form
+and, for a wrapped client list, selects only the requested client ID. An
+unexpected or malformed structure still fails closed.
+
+
 
 ## Source files
 

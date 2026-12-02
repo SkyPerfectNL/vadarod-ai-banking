@@ -1,4 +1,4 @@
-"""Read-only HTTP adapter for the organiser-provided banking Mock API.
+"""HTTP adapter for the organiser-provided Banking Mock API.
 
 The public methods return deliberately reduced response objects. Raw profile,
 account and document payloads never cross this adapter boundary into the agent.
@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import urlsplit, quote
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -42,7 +42,7 @@ class BankingApiError(RuntimeError):
 
 
 class BankingMockHttpAdapter:
-    """Async read-only client for the exact endpoints in the organiser DOCX files."""
+    """Async client for the documented organiser Banking Mock API endpoints."""
 
     def __init__(
         self,
@@ -94,12 +94,22 @@ class BankingMockHttpAdapter:
         path: str,
         *,
         params: dict[str, Any] | None = None,
+        method: str = "GET",
+        json_body: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+        expected_status: int | tuple[int, ...] = 200,
+        include_headers: bool = False,
     ) -> Any:
         headers = {
             "Authorization": f"Bearer {self._token}",
             "X-Request-ID": str(uuid4()),
             "Accept": "application/json",
         }
+        if json_body is not None:
+            headers["Content-Type"] = "application/json; charset=utf-8"
+        if idempotency_key is not None:
+            headers["X-Idempotency-Key"] = idempotency_key
+
         owns_client = self._client is None
         client = self._client or httpx.AsyncClient(
             base_url=self._base_url,
@@ -107,7 +117,13 @@ class BankingMockHttpAdapter:
             follow_redirects=False,
         )
         try:
-            response = await client.get(path, params=params, headers=headers)
+            response = await client.request(
+                method,
+                path,
+                params=params,
+                json=json_body,
+                headers=headers,
+            )
         except httpx.TimeoutException as exc:
             raise BankingApiError(
                 504,
@@ -126,7 +142,8 @@ class BankingMockHttpAdapter:
             if owns_client:
                 await client.aclose()
 
-        if response.status_code != 200:
+        expected = {expected_status} if isinstance(expected_status, int) else set(expected_status)
+        if response.status_code not in expected:
             self._raise_upstream_error(response)
 
         content_type = response.headers.get("content-type", "").lower()
@@ -138,7 +155,7 @@ class BankingMockHttpAdapter:
                 retryable=True,
             )
         try:
-            return response.json()
+            payload = response.json()
         except (ValueError, UnicodeDecodeError) as exc:
             raise BankingApiError(
                 502,
@@ -146,6 +163,7 @@ class BankingMockHttpAdapter:
                 "Банковский сервис вернул некорректный JSON.",
                 retryable=True,
             ) from exc
+        return (payload, response.headers) if include_headers else payload
 
     @staticmethod
     def _raise_upstream_error(response: httpx.Response) -> None:
@@ -214,12 +232,32 @@ class BankingMockHttpAdapter:
             )
         return value
 
+    @classmethod
+    def _require_wrapped_list(cls, value: Any, key: str, operation: str) -> list[dict[str, Any]]:
+        if isinstance(value, dict) and key in value:
+            value = value[key]
+        return cls._require_list(value, operation)
+
     async def _get_profile(self, client_id: str) -> dict[str, Any]:
         client_number = self._client_number(client_id)
-        profile = self._require_object(
-            await self._request(f"/api/v1/clients/{client_number}"),
-            "client profile",
-        )
+        raw_profile = await self._request(f"/api/v1/clients/{client_number}")
+        if isinstance(raw_profile, dict) and "clients" in raw_profile:
+            clients = self._require_wrapped_list(raw_profile, "clients", "client profiles")
+            profile = next(
+                (
+                    item for item in clients
+                    if str(item.get("Id", item.get("id"))) == str(client_number)
+                ),
+                None,
+            )
+            if profile is None:
+                raise BankingApiError(
+                    404,
+                    "BANKING_NOT_FOUND",
+                    "Клиент не найден в банковском сервисе.",
+                )
+        else:
+            profile = self._require_object(raw_profile, "client profile")
         returned_id = profile.get("Id", profile.get("id"))
         if str(returned_id) != str(client_number):
             raise BankingApiError(
@@ -381,13 +419,11 @@ class BankingMockHttpAdapter:
             params["name"] = query
         if unp:
             params["unp"] = unp
-        raw_items = self._require_list(
-            await self._request(
-                f"/api/v1/clients/{client_number}/counterparties",
-                params=params or None,
-            ),
-            "counterparties",
+        raw_response = await self._request(
+            f"/api/v1/clients/{client_number}/counterparties",
+            params=params or None,
         )
+        raw_items = self._require_wrapped_list(raw_response, "counterparties", "counterparties")
         safe_items: list[dict[str, Any]] = []
         for item in raw_items:
             account = item.get("account")
@@ -526,13 +562,11 @@ class BankingMockHttpAdapter:
         offsets = range(first_offset, first_offset + (_MAX_DOCUMENT_SCAN if scan_all else _PAGE_SIZE), _PAGE_SIZE)
         for offset in offsets:
             params = {**filters, "offset": offset}
-            page = self._require_list(
-                await self._request(
-                    f"/api/v1/clients/{client_number}/documents",
-                    params=params,
-                ),
-                "documents",
+            raw_page = await self._request(
+                f"/api/v1/clients/{client_number}/documents",
+                params=params,
             )
+            page = self._require_wrapped_list(raw_page, "documents", "documents")
             raw_documents.extend(page)
             if len(page) < _PAGE_SIZE:
                 break
@@ -664,3 +698,234 @@ class BankingMockHttpAdapter:
     async def get_document_status(self, client_id: str, document_id: str) -> dict[str, Any]:
         document = await self.get_document(client_id, document_id)
         return {"id": document["id"], "status": document["status"]}
+
+    @staticmethod
+    def _require_uuid(value: str, field_name: str) -> str:
+        error_code = "INVALID_IDEMPOTENCY_KEY" if field_name == "X-Idempotency-Key" else "INVALID_UUID"
+        if not isinstance(value, str):
+            raise BankingApiError(400, error_code, f"Заголовок {field_name} должен быть UUID.")
+        try:
+            parsed = UUID(value)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise BankingApiError(400, error_code, f"Заголовок {field_name} должен быть UUID.") from exc
+        if str(parsed) != value.lower():
+            raise BankingApiError(400, error_code, f"Заголовок {field_name} должен быть UUID.")
+        return str(parsed)
+
+    @staticmethod
+    def _validate_document_attributes(
+        attributes: Any,
+        *,
+        owned_accounts: list[str],
+    ) -> list[dict[str, Any]]:
+        writable = {
+            "PAYMENT_TYPE",
+            "PAYMENT_URGENCY",
+            "CHARGES_TYPE",
+            "COMMON_COLUMNS_DOC_DATE",
+            "COMMON_COLUMNS_DOC_NUMBER",
+            "COMMON_COLUMNS_CUSTOMER_ACCOUNT",
+            "COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE",
+            "COMMON_COLUMNS_AMOUNT",
+            "PAYMENT_PURPOSE",
+            "COMMON_COLUMNS_CONTRAGENT",
+            "COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER",
+            "COMMON_COLUMNS_CONTRAGENT_ACCOUNT",
+            "CONTRAGENT_BANK_NAME",
+            "COMMON_COLUMNS_CONTRAGENT_BANK_BIC",
+            "COMMON_COLUMNS_CONTRAGENT_BANK_COUNTRY_CODE",
+        }
+        if not isinstance(attributes, list) or not attributes:
+            raise BankingApiError(
+                400,
+                "INVALID_DOCUMENT_ATTRIBUTES",
+                "Передайте непустой массив реквизитов документа.",
+            )
+        seen: set[str] = set()
+        normalized: list[dict[str, Any]] = []
+        for item in attributes:
+            if not isinstance(item, dict):
+                raise BankingApiError(400, "INVALID_DOCUMENT_ATTRIBUTES", "Реквизит документа имеет неверный формат.")
+            enum_name = item.get("enumName")
+            value = item.get("value")
+            if not isinstance(enum_name, str) or enum_name not in writable:
+                raise BankingApiError(
+                    400,
+                    "READ_ONLY_OR_UNKNOWN_ATTRIBUTE",
+                    "Передан неизвестный или системный реквизит, недоступный для редактирования.",
+                )
+            if enum_name in seen:
+                raise BankingApiError(
+                    400,
+                    "DUPLICATE_DOCUMENT_ATTRIBUTE",
+                    "Один и тот же enumName нельзя передавать дважды.",
+                )
+            seen.add(enum_name)
+            if value is not None and not isinstance(value, str):
+                raise BankingApiError(
+                    422,
+                    "INVALID_DOCUMENT_ATTRIBUTE_VALUE",
+                    "Значение реквизита должно быть строкой или null.",
+                )
+            if value == "":
+                normalized.append({"enumName": enum_name, "value": ""})
+                continue
+            if value is None:
+                normalized.append({"enumName": enum_name, "value": None})
+                continue
+
+            if enum_name in {"COMMON_COLUMNS_CUSTOMER_ACCOUNT", "COMMON_COLUMNS_CONTRAGENT_ACCOUNT"}:
+                if not _IBAN_RE.fullmatch(value):
+                    raise BankingApiError(
+                        422,
+                        "INVALID_IBAN",
+                        "Номер счёта должен быть IBAN длиной 28 символов.",
+                    )
+                if enum_name == "COMMON_COLUMNS_CUSTOMER_ACCOUNT" and value not in owned_accounts:
+                    raise BankingApiError(
+                        403,
+                        "ACCOUNT_SCOPE_MISMATCH",
+                        "Счёт списания не принадлежит клиенту текущей сессии.",
+                    )
+            elif enum_name == "COMMON_COLUMNS_AMOUNT":
+                if not _MONEY_RE.fullmatch(value):
+                    raise BankingApiError(
+                        422,
+                        "INVALID_AMOUNT",
+                        "Сумма должна быть положительным decimal-значением с двумя знаками после точки.",
+                    )
+                try:
+                    amount = Decimal(value)
+                except InvalidOperation as exc:
+                    raise BankingApiError(422, "INVALID_AMOUNT", "Сумма платежа некорректна.") from exc
+                if not amount.is_finite() or amount <= 0:
+                    raise BankingApiError(422, "INVALID_AMOUNT", "Сумма платежа должна быть положительной.")
+            elif enum_name == "COMMON_COLUMNS_DOC_DATE":
+                try:
+                    datetime.strptime(value, "%d.%m.%Y")
+                except ValueError as exc:
+                    raise BankingApiError(
+                        422,
+                        "INVALID_DOCUMENT_DATE",
+                        "Дата документа должна иметь формат DD.MM.YYYY.",
+                    ) from exc
+            elif enum_name == "COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE" and value not in _ALLOWED_CURRENCY_CODES:
+                raise BankingApiError(422, "UNSUPPORTED_CURRENCY", "Код валюты не поддерживается.")
+            elif enum_name in {"PAYMENT_TYPE", "PAYMENT_URGENCY", "CHARGES_TYPE"}:
+                if not re.fullmatch(r"[0-9]{1,4}", value):
+                    raise BankingApiError(422, "INVALID_PAYMENT_CODE", "Код платёжного реквизита некорректен.")
+            elif enum_name == "COMMON_COLUMNS_CONTRAGENT_BANK_COUNTRY_CODE":
+                if not re.fullmatch(r"[0-9]{3}", value):
+                    raise BankingApiError(422, "INVALID_COUNTRY_CODE", "Код страны банка должен содержать три цифры.")
+
+            normalized.append({"enumName": enum_name, "value": value})
+        return normalized
+
+    async def create_payment_draft(
+        self,
+        client_id: str,
+        *,
+        doc_type: str,
+        service_type: str,
+        customer_creator_id: int,
+        idempotency_key: str,
+    ) -> dict[str, str]:
+        """Create a bank-side draft only; this operation never signs or submits it."""
+        client_number = self._client_number(client_id)
+        if doc_type != "PAYDOCBY":
+            raise BankingApiError(400, "UNSUPPORTED_DOCUMENT_TYPE", "Поддерживается только PAYDOCBY.")
+        if service_type not in {"MOBILE_CLIENT", "INTERNET_CLIENT"}:
+            raise BankingApiError(400, "INVALID_SERVICE_TYPE", "Канал ДБО указан некорректно.")
+        if (
+            not isinstance(customer_creator_id, int)
+            or isinstance(customer_creator_id, bool)
+            or not 1 <= customer_creator_id <= 9_223_372_036_854_775_807
+        ):
+            raise BankingApiError(400, "INVALID_CREATOR_ID", "Идентификатор создателя документа некорректен.")
+        key = self._require_uuid(idempotency_key, "X-Idempotency-Key")
+
+        # The profile check also prevents using this adapter with an unknown client.
+        await self._get_profile(str(client_number))
+        result, response_headers = await self._request(
+            f"/api/v1/clients/{client_number}/documents",
+            method="POST",
+            json_body={
+                "docType": doc_type,
+                "serviceType": service_type,
+                "customerCreatorId": customer_creator_id,
+            },
+            idempotency_key=key,
+            expected_status=201,
+            include_headers=True,
+        )
+        payload = self._require_object(result, "create payment draft")
+        document_id = payload.get("id")
+        if (
+            isinstance(document_id, bool)
+            or not isinstance(document_id, (int, str))
+            or not re.fullmatch(r"[0-9]{1,20}", str(document_id))
+        ):
+            raise BankingApiError(
+                502,
+                "BANKING_INVALID_RESPONSE",
+                "Банковский сервис создал документ с некорректным идентификатором.",
+                retryable=False,
+            )
+        expected_location = f"/api/v1/clients/{client_number}/documents/{document_id}"
+        upstream_location = response_headers.get("location")
+        # Do not expose a foreign absolute URL returned by an upstream proxy.
+        location = expected_location
+        if isinstance(upstream_location, str) and urlsplit(upstream_location).path == expected_location:
+            location = expected_location
+        return {"id": str(document_id), "location": location}
+
+    async def fill_payment_draft(
+        self,
+        client_id: str,
+        document_id: str,
+        *,
+        attributes: list[dict[str, Any]],
+        is_favorite: bool | None = None,
+    ) -> dict[str, Any]:
+        """Update a draft's EAV fields and favourite flag; never signs/submits."""
+        client_number = self._client_number(client_id)
+        if not isinstance(document_id, str) or not re.fullmatch(r"[0-9]{1,20}", document_id):
+            raise BankingApiError(400, "INVALID_DOCUMENT_ID", "Идентификатор документа имеет неверный формат.")
+        if is_favorite is not None and type(is_favorite) is not bool:
+            raise BankingApiError(400, "INVALID_FAVORITE_VALUE", "isFavorite должен быть логическим значением.")
+
+        profile = await self._get_profile(str(client_number))
+        owned_accounts = profile["accounts"]
+        normalized_attributes = self._validate_document_attributes(
+            attributes,
+            owned_accounts=owned_accounts,
+        )
+        body: dict[str, Any] = {"attributes": normalized_attributes}
+        if is_favorite is not None:
+            body["isFavorite"] = is_favorite
+
+        raw_document = await self._request(
+            f"/api/v1/clients/{client_number}/documents/{document_id}",
+            method="PATCH",
+            json_body=body,
+        )
+        document = self._require_object(raw_document, "fill payment draft")
+        if str(document.get("id")) != document_id:
+            raise BankingApiError(
+                502,
+                "BANKING_INVALID_RESPONSE",
+                "Банковский сервис вернул другой документ после редактирования.",
+                retryable=False,
+            )
+        normalized = self._normalize_document(document)
+        if "isFavorite" in document:
+            if type(document["isFavorite"]) is not bool:
+                raise BankingApiError(
+                    502,
+                    "BANKING_INVALID_RESPONSE",
+                    "Банковский сервис вернул некорректный признак избранного.",
+                    retryable=False,
+                )
+            normalized["isFavorite"] = document["isFavorite"]
+        return normalized
+

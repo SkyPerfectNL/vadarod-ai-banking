@@ -18,7 +18,7 @@ and must not be committed.
 
 ## Banking Mock API
 
-The backend connects to the organiser's read-only endpoints through
+The backend connects to the organiser's Banking Mock API through
 `app/banking/http_adapter.py`. Configure `BANKING_API_BASE_URL` (HTTPS) and
 `BANKING_API_TOKEN` (JWT). Optionally set `BANKING_API_TIMEOUT_SECONDS`
 (default 10, maximum 30).
@@ -29,14 +29,16 @@ request. The adapter sends `Authorization: Bearer …` and a UUID
 
 Supported read operations: client profile, owned account list, account balance,
 counterparty search, document search, document lookup and document status.
-Agent-facing records contain only necessary fields. Full IBANs are retained
-inside the adapter only for ownership verification and balance lookup; account
-and UNP values are masked before returning data to the agent.
+The adapter also implements bank-side draft creation (`POST`) and draft field
+updates (`PATCH`) for backend-controlled payment preparation. These two write
+methods are not registered as AI tools. Full IBANs are retained inside the
+adapter only for ownership verification and balance lookup; account and UNP
+values are masked before returning read results to the agent.
 
-Payment create/fill/sign/send endpoints are not exposed to the AI. Payment
-confirmation remains a separate disabled human-controlled workflow. Exact
-organiser request/response mappings are recorded in the root
-`API_MOCK_MAPPING.md`.
+Signing/submission is not implemented or exposed. The `sign` operation requires
+a real user-provided OTP or cryptographic signature and remains disabled behind
+the separate human-confirmation boundary. Exact organiser request/response
+mappings are recorded in the root `API_MOCK_MAPPING.md`.
 
 ## Current API surface
 
@@ -48,6 +50,8 @@ organiser request/response mappings are recorded in the root
 - `POST /api/v1/payments/{payment_id}/reject` — persist user rejection of a draft.
 - `GET /api/v1/activity?session_id=...` — read structured audit events.
 - `POST /api/v1/payments/{payment_id}/confirm` — deliberately disabled (501).
+- Internal adapter capability: create and fill organiser draft documents; these
+  are not exposed as agent tools or direct public proxy routes.
 
 ## Persistence and payment safety
 
