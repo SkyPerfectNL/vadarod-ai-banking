@@ -283,7 +283,7 @@ def test_audit_redacts_sensitive_values_even_under_neutral_metadata_keys():
 
 
 def test_new_payment_requires_yes_then_creates_draft_without_persisting_full_iban(monkeypatch):
-    monkeypatch.setattr(app.state, "orchestrator", AgentOrchestrator())
+    app.state.orchestrator = AgentOrchestrator()
     monkeypatch.setattr(app.state, "tool_executor", ToolExecutor(FakeBankingAdapter(), store=app.state.store))
     session_id = f"sess_{uuid4().hex}"
     client_id = f"client_{uuid4().hex}"
@@ -365,7 +365,7 @@ def test_new_payment_requires_yes_then_creates_draft_without_persisting_full_iba
 
 
 def test_ambiguous_payment_timeout_retry_reuses_same_tool_call_id(monkeypatch):
-    monkeypatch.setattr(app.state, "orchestrator", AgentOrchestrator())
+    app.state.orchestrator = AgentOrchestrator()
     session_id = f"sess_{uuid4().hex}"
     client_id = f"client_{uuid4().hex}"
     app.state.store.create_session(session_id, client_id)

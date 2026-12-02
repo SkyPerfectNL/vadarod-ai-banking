@@ -684,8 +684,8 @@ async def chat(payload: ChatRequest, request: Request):
             )
             if (
                 tool_call.tool_name.value == "create_payment_draft"
-                and payload.context is not None
-                and payload.context.payment_retry_pending
+                and agent_input.context is not None
+                and agent_input.context.payment_retry_pending
             ):
                 store.append_audit_event(
                     request_id=request_id,
