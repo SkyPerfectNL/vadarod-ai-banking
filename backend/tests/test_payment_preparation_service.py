@@ -7,7 +7,7 @@ import pytest
 
 from app.agent.tool_executor import ToolExecutor
 from app.banking.payment_service import PaymentDraftPreparationService
-from app.storage.sqlite import SQLiteStore
+from app.storage.sqlite import SQLiteStore, StoreNotFound
 from vadarod_agent.models import AgentIntent, ToolCall, ToolName
 
 
@@ -185,6 +185,7 @@ def test_executor_returns_safe_draft_and_no_full_bank_identifiers(monkeypatch):
         client_id=CLIENT_ID,
         session_id="session-pay",
         request_id="req-payment",
+        payment_authorized=True,
     ))
 
     assert result.success is True
@@ -315,13 +316,96 @@ def test_local_persistence_failure_is_reported_without_claiming_review_ready(mon
         ))
 
     assert exc.value.code == "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED"
-    assert exc.value.retryable is False
+    assert exc.value.retryable is True
     assert [item[0] for item in bank.calls] == ["resolve", "create", "fill"]
     assert store.events[0]["event_type"] == "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED"
     assert "database detail" not in str(store.events)
     assert PAYER_IBAN not in json.dumps(store.events)
     assert CP_IBAN not in json.dumps(store.events)
     assert CP_UNP not in json.dumps(store.events)
+
+
+def test_local_persistence_failure_recovers_same_draft_with_same_idempotency_key(monkeypatch):
+    configure_payment(monkeypatch)
+    bank = PaymentBank()
+    inner_store = create_store()
+
+    class FailFirstPersistenceStore:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+            self.create_attempts = 0
+
+        def __getattr__(self, name):
+            return getattr(self.wrapped, name)
+
+        def create_payment_draft(self, **kwargs):
+            self.create_attempts += 1
+            if self.create_attempts == 1:
+                raise RuntimeError("simulated local database outage")
+            return self.wrapped.create_payment_draft(**kwargs)
+
+    store = FailFirstPersistenceStore(inner_store)
+    service = PaymentDraftPreparationService(bank, store)
+    kwargs = {
+        "client_id": CLIENT_ID,
+        "session_id": "session-pay",
+        "request_id": "req-local-recovery",
+        "tool_call_id": "stable-local-persist-attempt",
+        "validated_payment": payment_data(),
+    }
+
+    from app.banking.http_adapter import BankingApiError
+    with pytest.raises(BankingApiError) as first_error:
+        run(service.prepare(**kwargs))
+
+    assert first_error.value.code == "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED"
+    assert first_error.value.retryable is True
+    with pytest.raises(StoreNotFound):
+        inner_store.get_payment_draft("20095192")
+
+    recovered = run(service.prepare(**kwargs))
+    assert recovered["id"] == "20095192"
+    assert recovered["payment_status"] == "pending_confirmation"
+    create_calls = [call for call in bank.calls if call[0] == "create"]
+    fill_calls = [call for call in bank.calls if call[0] == "fill"]
+    assert len(create_calls) == 2
+    assert create_calls[0][-1] == create_calls[1][-1]
+    assert len(fill_calls) == 2
+    assert inner_store.get_payment_draft("20095192").status == "pending_confirmation"
+    event_types = {
+        event["event_type"]
+        for event in inner_store.list_audit_events(session_id="session-pay")
+    }
+    assert "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED" in event_types
+    assert "PAYMENT_DRAFT_CREATED" in event_types
+    inner_store.close()
+
+
+def test_executor_rejects_payment_draft_without_backend_confirmation(monkeypatch):
+    configure_payment(monkeypatch)
+    bank = PaymentBank()
+    store = create_store()
+    executor = ToolExecutor(bank, store=store)
+    call = ToolCall(
+        tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+        arguments={
+            "client_id": CLIENT_ID,
+            "validated_payment": payment_data(),
+        },
+    )
+
+    result = run(executor.execute(
+        call,
+        intent=AgentIntent.PREPARE_REPEAT_PAYMENT,
+        client_id=CLIENT_ID,
+        session_id="session-pay",
+        request_id="req-no-approval",
+    ))
+
+    assert result.success is False
+    assert result.error.code == "PAYMENT_CONFIRMATION_REQUIRED"
+    assert bank.calls == []
+    store.close()
 
 def test_create_timeout_is_ambiguous_and_retry_reuses_same_idempotency_key(monkeypatch):
     from app.banking.http_adapter import BankingApiError
