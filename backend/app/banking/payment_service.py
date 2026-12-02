@@ -188,35 +188,35 @@ class PaymentDraftPreparationService:
 
         now = datetime.now(timezone.utc)
         idem_key = str(uuid5(NAMESPACE_URL, f"vadarod-payment:{client_id}:{session_id}:{tool_call_id}"))
-        created = await self._banking.create_payment_draft(
-            client_id,
-            doc_type="PAYDOCBY",
-            service_type=settings["service_type"],
-            customer_creator_id=settings["creator_id"],
-            idempotency_key=idem_key,
-        )
-        document_id = created.get("id") if isinstance(created, dict) else None
-        if not isinstance(document_id, str) or not re.fullmatch(r"[0-9]{1,20}", document_id):
-            raise BankingApiError(502, "BANKING_INVALID_RESPONSE", "Банковский сервис не вернул корректный номер черновика.")
-
-        attributes = [
-            {"enumName": "PAYMENT_TYPE", "value": settings["payment_type"]},
-            {"enumName": "PAYMENT_URGENCY", "value": settings["urgency"]},
-            {"enumName": "CHARGES_TYPE", "value": settings["charges_type"]},
-            {"enumName": "COMMON_COLUMNS_DOC_DATE", "value": now.strftime("%d.%m.%Y")},
-            {"enumName": "COMMON_COLUMNS_DOC_NUMBER", "value": now.strftime("%Y%m%d%H%M%S")},
-            {"enumName": "COMMON_COLUMNS_CUSTOMER_ACCOUNT", "value": payer_account},
-            {"enumName": "COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE", "value": _CURRENCIES[payment["currency"]]},
-            {"enumName": "COMMON_COLUMNS_AMOUNT", "value": payment["amount"]},
-            {"enumName": "PAYMENT_PURPOSE", "value": payment["purpose"]},
-            {"enumName": "COMMON_COLUMNS_CONTRAGENT", "value": cp_name},
-            {"enumName": "COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER", "value": cp_unp},
-            {"enumName": "COMMON_COLUMNS_CONTRAGENT_ACCOUNT", "value": cp_account},
-            {"enumName": "CONTRAGENT_BANK_NAME", "value": cp_bank},
-            {"enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_BIC", "value": cp_bic},
-            {"enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_COUNTRY_CODE", "value": settings["country_code"]},
-        ]
         try:
+            created = await self._banking.create_payment_draft(
+                client_id,
+                doc_type="PAYDOCBY",
+                service_type=settings["service_type"],
+                customer_creator_id=settings["creator_id"],
+                idempotency_key=idem_key,
+            )
+            document_id = created.get("id") if isinstance(created, dict) else None
+            if not isinstance(document_id, str) or not re.fullmatch(r"[0-9]{1,20}", document_id):
+                raise BankingApiError(502, "BANKING_INVALID_RESPONSE", "Банковский сервис не вернул корректный номер черновика.")
+
+            attributes = [
+                {"enumName": "PAYMENT_TYPE", "value": settings["payment_type"]},
+                {"enumName": "PAYMENT_URGENCY", "value": settings["urgency"]},
+                {"enumName": "CHARGES_TYPE", "value": settings["charges_type"]},
+                {"enumName": "COMMON_COLUMNS_DOC_DATE", "value": now.strftime("%d.%m.%Y")},
+                {"enumName": "COMMON_COLUMNS_DOC_NUMBER", "value": now.strftime("%Y%m%d%H%M%S")},
+                {"enumName": "COMMON_COLUMNS_CUSTOMER_ACCOUNT", "value": payer_account},
+                {"enumName": "COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE", "value": _CURRENCIES[payment["currency"]]},
+                {"enumName": "COMMON_COLUMNS_AMOUNT", "value": payment["amount"]},
+                {"enumName": "PAYMENT_PURPOSE", "value": payment["purpose"]},
+                {"enumName": "COMMON_COLUMNS_CONTRAGENT", "value": cp_name},
+                {"enumName": "COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER", "value": cp_unp},
+                {"enumName": "COMMON_COLUMNS_CONTRAGENT_ACCOUNT", "value": cp_account},
+                {"enumName": "CONTRAGENT_BANK_NAME", "value": cp_bank},
+                {"enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_BIC", "value": cp_bic},
+                {"enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_COUNTRY_CODE", "value": settings["country_code"]},
+            ]
             await self._banking.fill_payment_draft(
                 client_id,
                 document_id,
@@ -226,15 +226,39 @@ class PaymentDraftPreparationService:
             self._store.append_audit_event(
                 request_id=request_id,
                 session_id=session_id,
-                event_type="PAYMENT_DRAFT_FILL_FAILED",
+                event_type="PAYMENT_DRAFT_UPSTREAM_FAILED",
                 actor="backend",
-                outcome="failed",
-                resource_id=document_id,
-                metadata={"error_code": exc.code},
+                outcome="failed_or_ambiguous",
+                resource_id=locals().get("document_id"),
+                metadata={
+                    "error_code": exc.code,
+                    "phase": "fill" if locals().get("document_id") else "create",
+                    "idempotency_key": idem_key,
+                },
             )
-            # The POST may already have created a remote document. Never hide that
-            # uncertainty or retry POST automatically; reconcile with the same key.
+            # Never retry POST automatically: after a timeout the bank may have
+            # created a document. Reconcile using the same stable tool-call key.
             raise
+        except Exception as exc:
+            self._store.append_audit_event(
+                request_id=request_id,
+                session_id=session_id,
+                event_type="PAYMENT_DRAFT_UPSTREAM_FAILED",
+                actor="backend",
+                outcome="failed_or_ambiguous",
+                resource_id=locals().get("document_id"),
+                metadata={
+                    "error_code": "UNEXPECTED_UPSTREAM_FAILURE",
+                    "phase": "fill" if locals().get("document_id") else "create",
+                    "idempotency_key": idem_key,
+                },
+            )
+            raise BankingApiError(
+                502,
+                "BANKING_PAYMENT_PREPARATION_FAILED",
+                "Банковский сервис не завершил подготовку черновика. Повторный POST автоматически не выполнялся.",
+                retryable=False,
+            ) from exc
 
         expires_at = (now + timedelta(minutes=settings["ttl_minutes"])).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         try:
