@@ -153,7 +153,7 @@ function mapTransaction(item: ApiTransaction, index: number): Transaction {
   };
 }
 
-function statusLabel(status: ApiStatus): string {
+function resultStatusLabel(status: string): string {\n  if (status === "completed") return "ВЫПОЛНЕНО";\n  if (status === "failed") return "ОШИБКА";\n  if (status === "needs_clarification") return "НУЖНО УТОЧНЕНИЕ";\n  return status.toUpperCase();\n}\n\nfunction statusLabel(status: ApiStatus): string {
   if (status === "ready") return "СИСТЕМА АКТИВНА";
   if (status === "connecting") return "СОЕДИНЕНИЕ";
   if (status === "missing-token") return "ТРЕБУЕТСЯ ПОДКЛЮЧЕНИЕ";
@@ -383,7 +383,7 @@ function App() {
             {messages.map(item => <article className={`od-chat-message od-chat-message--${item.role}`} key={item.id}>
               <div className="od-chat-avatar">{item.role === "user" ? "ВЫ" : item.role === "assistant" ? "B" : "i"}</div>
               <div className="od-chat-body">
-                <div className="od-chat-meta">{item.role === "user" ? "ПОЛЬЗОВАТЕЛЬ" : item.role === "assistant" ? "BLACKBOX" : "СИСТЕМА"}{item.status && <span className={`od-result-status od-result-status--${item.status}`}>{item.status}</span>}</div>
+                <div className="od-chat-meta">{item.role === "user" ? "ПОЛЬЗОВАТЕЛЬ" : item.role === "assistant" ? "BLACKBOX" : "СИСТЕМА"}{item.status && <span className={`od-result-status od-result-status--${item.status}`}>{resultStatusLabel(item.status)}</span>}</div>
                 <p>{item.text}</p>
                 {item.data && <AgentData data={item.data} />}
               </div>
@@ -497,7 +497,7 @@ function BalancePanel({ overview }: { overview: Overview | null }) {
     <div className="od-balance-value">{overview ? formatMoney(overview.balance, "").trim() : "—"}<small>{overview?.currency || "BYN"}</small></div>
     <div className="od-balance-foot"><span>Счёт ···· {overview?.client.account_suffix || "—"}</span><span>Основной счёт</span></div>
     <div className="od-balance-rule" />
-    <div className="od-balance-pair"><span>Поступления в наборе</span><strong>{overview ? formatMoney(overview.metrics.inflows_month) : "—"}</strong></div>
+    <div className="od-balance-pair"><span>Поступления за период</span><strong>{overview ? formatMoney(overview.metrics.inflows_month) : "—"}</strong></div>
     <div className="od-balance-pair"><span>Расходы за период</span><strong>{overview ? formatMoney(overview.metrics.outflows_month) : "—"}</strong></div>
   </section>;
 }
@@ -546,7 +546,7 @@ function AgentData({ data }: { data: Record<string, unknown> }) {
           </div>}
           <div className="od-explain-sources">
             <small>СВЯЗАННЫЕ ДОКУМЕНТЫ · {Number(data.source_count || 0)}</small>
-            <strong>{sources.length ? sources.join(" · ") : "Идентификаторы документов не зафиксированы"}</strong>
+            <strong>{sources.length ? sources.join(" · ") : "Документы не привязаны к этому действию"}</strong>
           </div>
           <small className="od-data-note">{String(data.safety_note || "")}</small>
         </>}
