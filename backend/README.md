@@ -30,10 +30,26 @@ request. The adapter sends `Authorization: Bearer …` and a UUID
 Supported read operations: client profile, owned account list, account balance,
 counterparty search, document search, document lookup and document status.
 The adapter also implements bank-side draft creation (`POST`) and draft field
-updates (`PATCH`) for backend-controlled payment preparation. These two write
-methods are not registered as AI tools. Full IBANs are retained inside the
-adapter only for ownership verification and balance lookup; account and UNP
-values are masked before returning read results to the agent.
+updates (`PATCH`). A Backend-owned `PaymentDraftPreparationService` resolves
+the payer account and the exact counterparty from authenticated-client bank
+data, creates and fills a `PAYDOCBY` draft, then persists a normalized local
+review record. The draft is returned as `awaiting_confirmation`; this is a
+review state only and does not sign, submit or execute the payment.
+
+Payment draft creation is fail-closed unless all server-side values are set:
+`BANKING_CUSTOMER_CREATOR_ID`, `BANKING_SERVICE_TYPE`,
+`BANKING_PAYMENT_TYPE`, `BANKING_PAYMENT_URGENCY`,
+`BANKING_CHARGES_TYPE` and `BANKING_COUNTERPARTY_BANK_COUNTRY_CODE`.
+`BANKING_PAYMENT_DRAFT_TTL_MINUTES` is optional (default 15; allowed 1–60).
+Do not take these configuration values from user or LLM input. The demo adapter
+remains read-only and refuses payment preparation.
+
+Full payer/beneficiary IBANs and the beneficiary UNP are sent only inside the
+adapter's organiser API calls. SQLite persists masked account values only; tool
+results and audit events never contain full account numbers or UNP values.
+Draft POST is not automatically retried after timeout because the organiser may
+already have created the document; the idempotency key is stable for the same
+tool call and ambiguous outcomes require reconciliation.
 
 Signing/submission is not implemented or exposed. The `sign` operation requires
 a real user-provided OTP or cryptographic signature and remains disabled behind
@@ -50,8 +66,9 @@ mappings are recorded in the root `API_MOCK_MAPPING.md`.
 - `POST /api/v1/payments/{payment_id}/reject` — persist user rejection of a draft.
 - `GET /api/v1/activity?session_id=...` — read structured audit events.
 - `POST /api/v1/payments/{payment_id}/confirm` — deliberately disabled (501).
-- Internal adapter capability: create and fill organiser draft documents; these
-  are not exposed as agent tools or direct public proxy routes.
+- Internal Backend tool capability: prepare a payment draft after the approved
+  Orchestrator flow emits a validated create-draft tool call. This is not a
+  direct frontend-to-bank proxy route.
 
 ## Persistence and payment safety
 
@@ -60,7 +77,10 @@ audit events. Money is persisted as decimal strings. The review fingerprint is
 bound to the displayed payment fields and draft version; changing a reviewed
 draft invalidates the fingerprint. A single-use submission claim prevents
 concurrent/replayed confirmation attempts. Audit metadata redacts sensitive
-fields. The LLM has no confirmation/signing tool.
+fields. The LLM has no payment-confirmation, signing or submission tool. The current
+`POST /api/v1/payments/{payment_id}/confirm` remains disabled (501); the stored
+review fingerprint and expiry are prepared for a future separately approved
+human-signature flow.
 
 ## Tests
 
