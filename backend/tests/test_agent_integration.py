@@ -284,7 +284,7 @@ def test_audit_redacts_sensitive_values_even_under_neutral_metadata_keys():
 
 def test_new_payment_requires_yes_then_creates_draft_without_persisting_full_iban(monkeypatch):
     app.state.orchestrator = AgentOrchestrator()
-    monkeypatch.setattr(app.state, "tool_executor", ToolExecutor(FakeBankingAdapter(), store=app.state.store))
+    app.state.tool_executor = ToolExecutor(FakeBankingAdapter(), store=app.state.store)
     session_id = f"sess_{uuid4().hex}"
     client_id = f"client_{uuid4().hex}"
     app.state.store.create_session(session_id, client_id)
@@ -361,6 +361,7 @@ def test_new_payment_requires_yes_then_creates_draft_without_persisting_full_iba
     saved_after_creation = app.state.store.get_session(session_id)
     assert saved_after_creation["context"]["payment_attempt_id"] is None
     assert saved_after_creation["context"]["payment_confirmation_pending"] is False
+    app.state.tool_executor = ToolExecutor(UnavailableBankingAdapter(), store=app.state.store)
     assert full_iban not in str(app.state.store.list_audit_events(session_id=session_id))
 
 
@@ -411,7 +412,7 @@ def test_ambiguous_payment_timeout_retry_reuses_same_tool_call_id(monkeypatch):
             )
 
     retry_executor = RetryOnceExecutor()
-    monkeypatch.setattr(app.state, "tool_executor", retry_executor)
+    app.state.tool_executor = retry_executor
 
     def send(message):
         return client.post(
@@ -444,3 +445,4 @@ def test_ambiguous_payment_timeout_retry_reuses_same_tool_call_id(monkeypatch):
     recovered_context = app.state.store.get_session(session_id)["context"]
     assert recovered_context["payment_retry_pending"] is False
     assert recovered_context["payment_attempt_id"] is None
+    app.state.tool_executor = ToolExecutor(UnavailableBankingAdapter(), store=app.state.store)
