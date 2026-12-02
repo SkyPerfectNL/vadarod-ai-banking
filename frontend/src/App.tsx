@@ -1,190 +1,363 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 type View = "desk" | "activity" | "payments" | "analytics";
-type Transaction = { id: string; date: string; party: string; note: string; amount: number; status: string; ref: string };
-const initialTransactions: Transaction[] = [
-  { id: "01", date: "01 дек · 11:42", party: "Северный поток", note: "Поставка оборудования · счёт 184", amount: -4850, status: "Исполнено", ref: "TRX-02841" },
-  { id: "02", date: "01 дек · 09:18", party: "ИП Ковалёв А. А.", note: "Оплата по договору № 19", amount: 12400, status: "Зачислено", ref: "TRX-02840" },
-  { id: "03", date: "30 ноя · 16:05", party: "ТехноСнаб", note: "Комплектующие и материалы", amount: -1280.5, status: "Исполнено", ref: "TRX-02839" },
-  { id: "04", date: "30 ноя · 12:31", party: "Белтелеком", note: "Услуги связи · договор 0091", amount: -96, status: "Исполнено", ref: "TRX-02838" },
-  { id: "05", date: "28 ноя · 15:22", party: "ГринМаркет", note: "Возврат по договору поставки", amount: 620, status: "Зачислено", ref: "TRX-02837" },
-  { id: "06", date: "28 ноя · 10:04", party: "Аренда офиса", note: "Арендная плата за декабрь", amount: -1500, status: "Исполнено", ref: "TRX-02836" },
-];
-const fmt = (n: number) => new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(n));
+type ApiStatus = "connecting" | "ready" | "missing-token" | "error";
+type ApiTransaction = {
+  id: string; date?: string | null; amount?: string | number | null;
+  currency?: string | null; docType?: string | null;
+  counterparty_name?: string | null; purpose?: string | null;
+  status?: { id?: number | string | null; name?: string } | null;
+  direction?: "inflow" | "outflow";
+};
+type Transaction = { id: string; date: string; party: string; note: string; amount: number;
+  direction?: "inflow" | "outflow"; status: string; ref: string };
+type Overview = {
+  mode: "hackathon_fixture"; client: { name: string; account_suffix: string };
+  balance: string; currency: string;
+  metrics: { inflows_month: string; outflows_month: string; period_net: string; planned_documents: number };
+  transactions: ApiTransaction[]; updated_at: string;
+};
+type AgentResponse = { session_id: string; status: string; assistant_message: string;
+  data?: Record<string, unknown> | null; required_fields?: string[];
+  workflow_id?: string | null; request_id?: string };
+type ChatMessage = { id: string; role: "user" | "assistant" | "system"; text: string;
+  status?: string; data?: Record<string, unknown> | null };
+
+const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
+const API_BASE = (env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+const DEMO_TOKEN = env.VITE_VADAROD_DEMO_TOKEN || "";
+const DEMO_CLIENT_ID = env.VITE_VADAROD_DEMO_CLIENT_ID || "2000000021";
+
+async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("Content-Type", "application/json");
+  if (DEMO_TOKEN) headers.set("Authorization", `Bearer ${DEMO_TOKEN}`);
+  const response = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  let body: Record<string, unknown> = {};
+  try { body = await response.json() as Record<string, unknown>; } catch { /* empty response */ }
+  if (!response.ok) {
+    const error = body.error as { message?: string } | undefined;
+    throw new Error(error?.message || `Ошибка API: HTTP ${response.status}`);
+  }
+  return body as T;
+}
+
+function formatMoney(value: number | string, currency = "BYN", signed = false): string {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "—";
+  const formatted = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(number));
+  const sign = signed ? (number < 0 ? "−" : "+") : "";
+  return `${sign}${formatted} ${currency}`;
+}
+
+function mapTransaction(item: ApiTransaction, index: number): Transaction {
+  const amount = Number(item.amount ?? 0);
+  const date = item.date ? new Date(`${item.date}T12:00:00`) : null;
+  const dateLabel = date && !Number.isNaN(date.getTime())
+    ? new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "short" }).format(date)
+    : "Дата не указана";
+  // PAYDOCBY is the organiser's Belarusian payment-order document type:
+  // the client is the payer and the named counterparty is the beneficiary.
+  // This is a display classification only, never forecast evidence.
+  const direction = item.direction ?? (item.docType === "PAYDOCBY" ? "outflow" : undefined);
+  return {
+    id: String(item.id || index + 1), date: dateLabel,
+    party: item.counterparty_name || "Контрагент не указан",
+    note: item.purpose || "Банковский документ",
+    amount: direction === "outflow" ? -Math.abs(amount) : direction === "inflow" ? Math.abs(amount) : amount,
+    direction, status: item.status?.name || "Получено",
+    ref: String(item.id || `DEMO-${index + 1}`),
+  };
+}
+
+function statusLabel(status: ApiStatus): string {
+  if (status === "ready") return "АГЕНТ НА СВЯЗИ";
+  if (status === "connecting") return "ПОДКЛЮЧЕНИЕ";
+  if (status === "missing-token") return "DEMO НЕ ЗАПУЩЕН";
+  return "НЕТ СОЕДИНЕНИЯ";
+}
+
 function App() {
   const [view, setView] = useState<View>("desk");
   const [query, setQuery] = useState("");
-  const [answer, setAnswer] = useState("");
   const [search, setSearch] = useState("");
-  const [paymentOpen, setPaymentOpen] = useState(false);
-  const [paymentState, setPaymentState] = useState<"draft" | "approved">("draft");
-  const [transactions] = useState(initialTransactions);
-  const filtered = useMemo(() => transactions.filter(t => [t.party,t.note,t.ref].join(" ").toLowerCase().includes(search.toLowerCase())), [search, transactions]);
-  const runQuery = (text = query) => {
-    const q = text.toLowerCase();
-    if (!q.trim()) return;
-    if (q.includes("послед") || q.includes("платёж") || q.includes("платеж") || q.includes("север")) {
-      setAnswer("Нашёл последний платёж «Северному потоку»: 4 850,00 BYN от 1 декабря в 11:42. Статус: исполнено. Могу подготовить повторный платёж на те же реквизиты.");
-    } else if (q.includes("остат") || q.includes("баланс") || q.includes("прогноз")) {
-      setAnswer("Доступный остаток: 128 450,80 BYN. По текущим регулярным расходам прогнозируемый остаток на конец месяца составляет 104 300,00 BYN. ");
-    } else if (q.includes("повтор") || q.includes("подготов")) {
-      setAnswer("Подготовлен черновик повторного платежа ООО «Северный поток» на 4 850,00 BYN. Перед отправкой проверьте получателя, сумму и назначение. Платёж не отправлен.");
-      setPaymentOpen(true);
-    } else {
-      setAnswer("Я могу найти платёж, показать остаток или подготовить повторный платёж. Введите задачу одним предложением.");
-    }
-    setQuery(text);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [apiStatus, setApiStatus] = useState<ApiStatus>(DEMO_TOKEN ? "connecting" : "missing-token");
+  const [apiError, setApiError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    { id: "welcome", role: "assistant", text: "Я BLACKBOX, банковский помощник VADAROD. Могу найти операции, проверить остатки, разобрать историю платежей и подготовить повторный платёж по данным из архива хакатона. Сформулируйте задачу обычным языком." },
+  ]);
+  const [sessionId, setSessionId] = useState("");
+  const sessionRef = useRef("");
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  const filtered = useMemo(
+    () => transactions.filter(t => [t.party, t.note, t.ref].join(" ").toLowerCase().includes(search.toLowerCase())),
+    [search, transactions],
+  );
+
+  const ensureSession = async (): Promise<string> => {
+    if (sessionRef.current) return sessionRef.current;
+    const session = await api<{ session_id: string }>("/api/v1/chat/sessions", {
+      method: "POST", body: JSON.stringify({ client_id: DEMO_CLIENT_ID }),
+    });
+    sessionRef.current = session.session_id;
+    setSessionId(session.session_id);
+    return session.session_id;
   };
+
+  useEffect(() => {
+    let active = true;
+    const bootstrap = async () => {
+      if (!DEMO_TOKEN) {
+        setApiStatus("missing-token");
+        setApiError("Запустите проект через scripts/run-demo.sh: он создаст локальный токен и подключит интерфейс к backend.");
+        return;
+      }
+      try {
+        const health = await api<{ demo_mode?: boolean }>("/api/v1/health");
+        if (!health.demo_mode) throw new Error("Backend запущен без локального demo-режима.");
+        const session = await api<{ session_id: string }>("/api/v1/chat/sessions", {
+          method: "POST", body: JSON.stringify({ client_id: DEMO_CLIENT_ID }),
+        });
+        const data = await api<Overview>("/api/v1/demo/overview");
+        if (!active) return;
+        sessionRef.current = session.session_id;
+        setSessionId(session.session_id);
+        setOverview(data);
+        setTransactions(data.transactions.map(mapTransaction));
+        setApiStatus("ready");
+        setApiError("");
+      } catch (error) {
+        if (!active) return;
+        setApiStatus("error");
+        setApiError(error instanceof Error ? error.message : "Не удалось подключиться к backend.");
+      }
+    };
+    void bootstrap();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [messages, busy]);
+
+  const runQuery = async (text = query) => {
+    const message = text.trim();
+    if (!message || busy) return;
+    setQuery("");
+    setMessages(previous => [...previous, { id: `u-${Date.now()}`, role: "user", text: message }]);
+    setBusy(true);
+    try {
+      const currentSession = await ensureSession();
+      const result = await api<AgentResponse>("/api/v1/chat/messages", {
+        method: "POST",
+        body: JSON.stringify({ session_id: currentSession, client_id: DEMO_CLIENT_ID, message }),
+      });
+      const data = result.data ?? null;
+      if (data?.type === "transactions" && Array.isArray(data.transactions)) {
+        setTransactions((data.transactions as ApiTransaction[]).map(mapTransaction));
+      }
+      if (data?.type === "financial_forecast" && Array.isArray(data.source_documents)) {
+        setTransactions((data.source_documents as ApiTransaction[]).map(mapTransaction));
+      }
+      setMessages(previous => [...previous, {
+        id: `a-${Date.now()}`, role: "assistant",
+        text: result.assistant_message, status: result.status, data,
+      }]);
+    } catch (error) {
+      const messageText = error instanceof Error ? error.message : "Запрос не выполнен.";
+      setMessages(previous => [...previous, { id: `e-${Date.now()}`, role: "assistant", text: `Не удалось выполнить запрос: ${messageText}`, status: "failed" }]);
+      setApiError(messageText);
+    } finally { setBusy(false); }
+  };
+
+  const submit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); void runQuery(); };
+
   return <div className="od-shell">
-    <ParticleField />
     <header className="od-header">
-      <a className="od-brand" href="#" onClick={e=>e.preventDefault()}><span>VADAROD</span><small>BUSINESS</small></a>
+      <a className="od-brand" href="#" onClick={event => event.preventDefault()}><span>VADAROD</span><small>BLACKBOX</small></a>
       <nav className="od-nav" aria-label="Разделы">
-        <button className={view==="desk"?"active":""} onClick={()=>setView("desk")}>Обзор</button>
-        <button className={view==="activity"?"active":""} onClick={()=>setView("activity")}>Операции</button>
-        <button className={view==="payments"?"active":""} onClick={()=>setView("payments")}>Платежи</button>
-        <button className={view==="analytics"?"active":""} onClick={()=>setView("analytics")}>Аналитика</button>
+        <button className={view === "desk" ? "active" : ""} onClick={() => setView("desk")}>Обзор</button>
+        <button className={view === "activity" ? "active" : ""} onClick={() => setView("activity")}>Операции</button>
+        <button className={view === "payments" ? "active" : ""} onClick={() => setView("payments")}>Платежи</button>
+        <button className={view === "analytics" ? "active" : ""} onClick={() => setView("analytics")}>Аналитика</button>
       </nav>
-      <div className="od-header-right"><span className="od-environment">DEMO · SYNTHETIC DATA</span></div>
+      <div className="od-header-right">
+        <span className={`od-environment od-connection od-connection--${apiStatus}`}><i />{statusLabel(apiStatus)}</span>
+        <span className="od-avatar">VD</span><span className="od-user">Демо-компания</span>
+      </div>
     </header>
     <main className="od-main">
       <div className="od-page-head">
-        <div><div className="od-overline">NORTHSTAR STUDIO <span>/</span> БИЗНЕС-СЧЁТ</div><h1>{view==="desk"?"Обзор":view==="activity"?"Журнал операций":view==="payments"?"Платежи":"Аналитика"}</h1><p>{view==="desk"?"Платежи, остатки и задачи на сегодня.":view==="activity"?"Движение средств по счетам компании.":view==="payments"?"Подготовка и контроль платёжных поручений.":"Структура денежных потоков и финансовые показатели."}</p></div>
-        <div className="od-date">Понедельник, 1 декабря 2026</div>
+        <div>
+          <div className="od-overline">BLACKBOX <span>/</span> ИНТЕЛЛЕКТУАЛЬНЫЙ ФИНАНСОВЫЙ КОНТРОЛЬ</div>
+          <h1>{view === "desk" ? "Обзор" : view === "activity" ? "Журнал операций" : view === "payments" ? "Платежи" : "Аналитика"}</h1>
+          <p>{view === "desk" ? "Финансовая картина компании и AI-помощник." : view === "activity" ? "Движение средств по счёту из архива хакатона." : view === "payments" ? "Проверка платёжных сценариев без отправки в банк." : "История операций и доступные остатки."}</p>
+        </div>
+        <div className="od-date">{overview?.client.name || "Профиль клиента из архива"}</div>
       </div>
-      {view==="desk" ? <>
+      {apiError && <div className="od-api-alert"><strong>{apiStatus === "missing-token" ? "Локальный demo не запущен" : "Проблема соединения"}</strong><span>{apiError}</span></div>}
+
+      {view === "desk" && <>
         <section className="od-command">
-          <div className="od-command-label"><div><strong>Банковский помощник</strong><small>Опишите задачу. Перед любым платежом потребуется ваше подтверждение.</small></div></div>
-          <form onSubmit={e=>{e.preventDefault();runQuery();}} className="od-command-form"><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Например: найди последний платёж Северному потоку"/><button type="submit">Выполнить</button></form>
-          <div className="od-shortcuts"><span>БЫСТРЫЕ ЗАПРОСЫ</span><button onClick={()=>runQuery("Найди последний платёж Северному потоку")}>Последний платёж поставщику</button><button onClick={()=>runQuery("Покажи остаток и прогноз")}>Прогноз остатка</button><button onClick={()=>runQuery("Подготовь повторный платёж")}>Повторить платёж</button></div>
-          {answer && <div className="od-answer"><span>РЕЗУЛЬТАТ</span><p>{answer}</p></div>}
+          <div className="od-command-label">
+            <div className="od-command-mark">B</div>
+            <div><strong>BLACKBOX · AI банковский агент</strong><small>Запросы выполняются backend-оркестратором. Банковские данные остаются в локальном demo-контуре.</small></div>
+          </div>
+          <form onSubmit={submit} className="od-command-form">
+            <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Например: найди последний платёж поставщику..." disabled={busy || apiStatus !== "ready"} />
+            <button type="submit" disabled={busy || apiStatus !== "ready"}>{busy ? "Обрабатываю…" : "Выполнить"}</button>
+          </form>
+          <div className="od-shortcuts">
+            <span>ПОПРОБУЙТЕ</span>
+            <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Найди последний платёж")}>Последний платёж</button>
+            <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Покажи операции с 01.11.2026 по 30.11.2026")}>Операции за ноябрь</button>
+            <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Покажи документы по ООО Дельта")}>Документы по Дельта</button>
+            <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Подготовь повторный платёж поставщику ООО Эпсилон")}>Повтор платежа</button>
+          </div>
+          <div className="od-chat-log" aria-live="polite">
+            {messages.map(item => <article className={`od-chat-message od-chat-message--${item.role}`} key={item.id}>
+              <div className="od-chat-avatar">{item.role === "user" ? "ВЫ" : item.role === "assistant" ? "B" : "i"}</div>
+              <div className="od-chat-body">
+                <div className="od-chat-meta">{item.role === "user" ? "ПОЛЬЗОВАТЕЛЬ" : item.role === "assistant" ? "BLACKBOX" : "СИСТЕМА"}{item.status && <span className={`od-result-status od-result-status--${item.status}`}>{item.status}</span>}</div>
+                <p>{item.text}</p>
+                {item.data && <AgentData data={item.data} />}
+              </div>
+            </article>)}
+            {busy && <div className="od-agent-thinking"><span /><span /><span /> BLACKBOX выполняет сценарий</div>}
+            <div ref={chatEndRef} />
+          </div>
+          <div className="od-chat-foot"><span>СЕССИЯ {sessionId ? sessionId.slice(0, 15).toUpperCase() : "СОЗДАЁТСЯ"}</span><span>ПЛАТЁЖИ НЕ ОТПРАВЛЯЮТСЯ</span></div>
         </section>
+
         <div className="od-work-grid">
           <section className="od-ledger">
-            <div className="od-section-head"><div><span className="od-overline">ДВИЖЕНИЕ СРЕДСТВ</span><h2>Последние операции</h2></div><button className="od-text-button" onClick={()=>setView("activity")}>Весь журнал</button></div>
-            <TransactionList rows={transactions.slice(0,5)} onSelect={()=>setView("activity")}/>
+            <div className="od-section-head"><div><span className="od-overline">ДВИЖЕНИЕ СРЕДСТВ</span><h2>Последние операции</h2></div><button className="od-text-button" onClick={() => setView("activity")}>Весь журнал</button></div>
+            <TransactionList rows={transactions.slice(0, 5)} />
           </section>
           <aside className="od-rail">
-            <section className="od-balance"><div className="od-overline">ДОСТУПНЫЙ ОСТАТОК</div><div className="od-balance-value">128 450<span>,80</span><small>BYN</small></div><div className="od-balance-foot"><span>Расчётный счёт ···· 4821</span><span>На 1 декабря</span></div><div className="od-balance-rule"/><div className="od-balance-pair"><span>Поступления за месяц</span><strong>+42 800,00</strong></div><div className="od-balance-pair"><span>Расходы за месяц</span><strong>−18 240,50</strong></div></section>
-            <section className="od-pending"><div className="od-overline">ТРЕБУЕТ ДЕЙСТВИЯ <b>01</b></div><h3>Черновик платежа</h3><div className="od-pending-party">ООО «Северный поток»</div><div className="od-pending-amount">4 850,00 <small>BYN</small></div><p>Поставка оборудования</p><button onClick={()=>setPaymentOpen(true)}>Проверить реквизиты</button><small className="od-note">Не отправлен. Требуется подтверждение.</small></section>
-            <div className="od-safety"><strong>Контроль платежей</strong><p>Помощник только подготавливает платёж. Отправка возможна после отдельного подтверждения пользователя.</p></div>
+            <BalancePanel overview={overview} />
+            <section className="od-pending">
+              <div className="od-overline">DEMO-СЦЕНАРИЙ <b>01</b></div>
+              <h3>Повтор последнего платежа</h3><div className="od-pending-party">{overview?.transactions[0]?.counterparty_name || "Нет операций в архиве"}</div>
+              <div className="od-pending-amount">{overview?.transactions[0]?.amount ? formatMoney(overview.transactions[0].amount, "BYN") : "—"}</div>
+              <p>Документ из архива: {overview?.transactions[0]?.id || "—"}</p>
+              <button onClick={() => overview?.transactions[0]?.counterparty_name && void runQuery(`Подготовь повторный платёж поставщику ${overview.transactions[0].counterparty_name}`)} disabled={busy || apiStatus !== "ready" || !overview?.transactions[0]?.counterparty_name}>Найти исходный платёж</button>
+              <small className="od-note">Только предложение для проверки. Без отправки.</small>
+            </section>
+            <div className="od-safety"><strong>Контроль действий</strong><p>Помощник читает тестовые данные из архива и формирует предложения. Подпись и отправка платежей отключены.</p></div>
           </aside>
         </div>
-      </> : view==="activity" ? <section className="od-ledger od-ledger-full">
-        <div className="od-section-head"><div><span className="od-overline">ВСЕ СЧЕТА · BYN</span><h2>Операции компании</h2></div><label className="od-search"><span>⌕</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск по контрагенту или назначению"/></label></div>
-        <TransactionList rows={filtered} onSelect={()=>{}}/>
-        <div className="od-list-foot">Показано {filtered.length} из {transactions.length} операций <span>История операций</span></div>
-      </section> : view==="payments" ? <PaymentsView transactions={transactions} onReview={()=>setPaymentOpen(true)} /> : <AnalyticsView />}
+      </>}
+
+      {view === "activity" && <section className="od-ledger od-ledger-full">
+        <div className="od-section-head"><div><span className="od-overline">НАБОР ДАННЫХ ХАКАТОНА · BYN</span><h2>Операции компании</h2></div><label className="od-search"><span>⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Поиск по контрагенту или назначению" /></label></div>
+        <TransactionList rows={filtered} />
+        <div className="od-list-foot">Показано {filtered.length} из {transactions.length} операций <span>Источник: архив Хакатон.rar</span></div>
+      </section>}
+
+      {view === "payments" && <div className="od-extra-grid od-payments-view">
+        <section className="od-ledger od-extra-panel">
+          <div className="od-section-head"><div><span className="od-overline">ИСТОРИЯ ПЛАТЕЖЕЙ</span><h2>Последние движения</h2></div><span className="od-view-tag">BYN · {transactions.length} записей</span></div>
+          <TransactionList rows={transactions} />
+        </section>
+        <aside className="od-rail od-payment-rail">
+          <section className="od-pending od-pending-feature">
+            <div className="od-overline">ПОДГОТОВКА ЧЕРНОВИКА</div><h3>Повтор предыдущего платежа</h3>
+            <div className="od-pending-party">{overview?.transactions[0]?.counterparty_name || "Нет операций в архиве"}</div>
+            <div className="od-pending-amount">{overview?.transactions[0]?.amount ? formatMoney(overview.transactions[0].amount, "BYN") : "—"}</div>
+            <p>Последний документ из набора: {overview?.transactions[0]?.id || "—"}</p>
+            <button disabled={busy || apiStatus !== "ready" || !overview?.transactions[0]?.counterparty_name} onClick={() => void runQuery(`Подготовь повторный платёж поставщику ${overview?.transactions[0]?.counterparty_name}`)}>Проверить через BLACKBOX</button>
+            <small className="od-note">На этом этапе создаётся только предложение. Банк не вызывается.</small>
+          </section>
+          <div className="od-safety"><strong>Подтверждение</strong><p>Платёж можно будет отправить только после подключения write API и отдельной защищённой процедуры согласования.</p></div>
+        </aside>
+      </div>}
+
+      {view === "analytics" && <AnalyticsView overview={overview} />}
     </main>
-    <footer className="od-footer"><span>VADAROD BUSINESS</span><span>Платёжные поручения требуют отдельного подтверждения.</span></footer>
-    {paymentOpen && <div className="od-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setPaymentOpen(false);}}><section className="od-modal" role="dialog" aria-modal="true" aria-labelledby="payment-title"><div className="od-modal-head"><span className="od-overline">ПЛАТЁЖНЫЙ ДОКУМЕНТ · ЧЕРНОВИК</span><button onClick={()=>setPaymentOpen(false)} aria-label="Закрыть">×</button></div>{paymentState==="draft"?<><h2 id="payment-title">Проверка платежа</h2><p className="od-modal-intro">Сверьте получателя, сумму и назначение. Сейчас поручение не отправляется в банк.</p><dl className="od-payment-details"><div><dt>Получатель</dt><dd>ООО «Северный поток»</dd></div><div><dt>Сумма</dt><dd className="od-payment-sum">4 850,00 BYN</dd></div><div><dt>Назначение</dt><dd>Оплата поставки оборудования</dd></div><div><dt>Основание</dt><dd>Повтор предыдущего платежа TRX-02841</dd></div><div><dt>Статус</dt><dd><span className="od-status">Ожидает подтверждения</span></dd></div></dl><div className="od-modal-actions"><button className="od-secondary" onClick={()=>setPaymentOpen(false)}>Вернуться</button><button className="od-primary" onClick={()=>setPaymentState("approved")}>Подтвердить подготовку</button></div></>:<div className="od-confirmed"><div className="od-confirmed-mark">✓</div><h2 id="payment-title">Поручение подготовлено</h2><p>Подготовка отмечена в интерфейсе. Для отправки в банк потребуется подключённый банковский API и отдельное подтверждение.</p><button className="od-primary" onClick={()=>{setPaymentOpen(false);setPaymentState("draft");}}>Закрыть</button></div>}</section></div>}
+    <footer className="od-footer"><span>VADAROD · BLACKBOX</span><span>Локальный демонстрационный контур · данные из архива хакатона · отправка платежей отключена</span></footer>
   </div>;
 }
 
-function PaymentsView({transactions,onReview}:{transactions:Transaction[];onReview:()=>void}) {
-  return <div className="od-extra-grid od-payments-view">
-    <section className="od-ledger od-extra-panel">
-      <div className="od-section-head"><div><span className="od-overline">ПЛАТЁЖНЫЕ ПОРУЧЕНИЯ</span><h2>Последние движения</h2></div><span className="od-view-tag">BYN · 6 записей</span></div>
-      <TransactionList rows={transactions} onSelect={()=>{}} />
-    </section>
-    <aside className="od-rail od-payment-rail">
-      <section className="od-pending od-pending-feature">
-        <div className="od-overline">ОЖИДАЕТ ПРОВЕРКИ <b>01</b></div>
-        <h3>Повторный платёж</h3>
-        <div className="od-pending-party">ООО «Северный поток»</div>
-        <div className="od-pending-amount">4 850,00 <small>BYN</small></div>
-        <p>Поставка оборудования · TRX-02841</p>
-        <button onClick={onReview}>Открыть поручение</button>
-        <small className="od-note">Черновик. Отправка в банк не выполняется.</small>
-      </section>
-      <div className="od-safety"><strong>Перед отправкой</strong><p>Проверьте получателя, реквизиты, сумму и назначение. Финальное действие всегда остаётся за человеком.</p></div>
-    </aside>
-  </div>;
+function BalancePanel({ overview }: { overview: Overview | null }) {
+  return <section className="od-balance">
+    <div className="od-overline">ОСТАТОК ПО АРХИВУ</div>
+    <div className="od-balance-value">{overview ? formatMoney(overview.balance, "").trim() : "—"}<small>{overview?.currency || "BYN"}</small></div>
+    <div className="od-balance-foot"><span>Счёт ···· {overview?.client.account_suffix || "0011"}</span><span>Архив хакатона</span></div>
+    <div className="od-balance-rule" />
+    <div className="od-balance-pair"><span>Поступления в наборе</span><strong>{overview ? formatMoney(overview.metrics.inflows_month) : "—"}</strong></div>
+    <div className="od-balance-pair"><span>Расходы за период</span><strong>{overview ? formatMoney(overview.metrics.outflows_month) : "—"}</strong></div>
+  </section>;
 }
 
-function AnalyticsView() {
-  const bars = [{label:"ИЮЛ",income:58,outcome:32},{label:"АВГ",income:72,outcome:39},{label:"СЕН",income:64,outcome:43},{label:"ОКТ",income:83,outcome:49},{label:"НОЯ",income:76,outcome:45},{label:"ДЕК",income:92,outcome:37}];
+function AgentData({ data }: { data: Record<string, unknown> }) {
+  if (data.type === "financial_forecast") {
+    return <div className="od-agent-data"><div className="od-data-grid">
+      <div><small>ТЕКУЩИЙ ОСТАТОК</small><strong>{formatMoney(String(data.balance), String(data.currency || "BYN"))}</strong></div>
+      <div><small>ПОСТУПЛЕНИЯ</small><strong className="od-data-positive">{formatMoney(String(data.known_inflows), String(data.currency || "BYN"))}</strong></div>
+      <div><small>СПИСАНИЯ</small><strong>{formatMoney(String(data.known_outflows), String(data.currency || "BYN"))}</strong></div>
+      <div><small>ПРОГНОЗНЫЙ ОСТАТОК</small><strong className="od-data-positive">{formatMoney(String(data.projected_balance), String(data.currency || "BYN"))}</strong></div>
+    </div><small className="od-data-note">Расчёт по синтетическим документам с явными признаками inflow/outflow и included_in_forecast.</small></div>;
+  }
+  if (data.type === "forecast_inputs") return <div className="od-agent-data"><strong>Расчёт остановлен безопасно</strong><small className="od-data-note">Входных подтверждённых признаков для расчёта недостаточно.</small></div>;
+  if (data.type === "payment_draft_preview") {
+    const source = data.source_document as ApiTransaction | undefined;
+    return <div className="od-agent-data od-payment-preview">
+      <div className="od-data-heading">ПРЕДЛОЖЕНИЕ ПОВТОРНОГО ПЛАТЕЖА</div>
+      <div className="od-preview-row"><span>Получатель</span><strong>{source?.counterparty_name || "—"}</strong></div>
+      <div className="od-preview-row"><span>Сумма</span><strong>{source ? formatMoney(String(source.amount), source.currency || "BYN") : "—"}</strong></div>
+      <div className="od-preview-row"><span>Назначение</span><strong>{source?.purpose || "—"}</strong></div>
+      <small className="od-data-note">Черновик не создан в банковской системе. Ничего не подтверждено и не отправлено.</small>
+    </div>;
+  }
+  if (data.type === "transactions" && Array.isArray(data.transactions)) {
+    const rows = data.transactions as ApiTransaction[];
+    return <div className="od-agent-data od-inline-results">{rows.slice(0, 5).map((item, index) =>
+      <div className="od-inline-result" key={String(item.id || index)}>
+        <span>{item.counterparty_name || item.purpose || "Операция"}</span>
+        <strong>{item.direction ? formatMoney(item.direction === "outflow" ? -Number(item.amount) : Number(item.amount), item.currency || "BYN", true) : formatMoney(String(item.amount || "0"), item.currency || "BYN")}</strong>
+      </div>)}
+      {rows.length > 5 && <small className="od-data-note">И ещё {rows.length - 5} записей в журнале операций.</small>}
+    </div>;
+  }
+  if (data.type === "transaction" && data.transaction) {
+    const item = data.transaction as ApiTransaction;
+    return <div className="od-agent-data"><div className="od-preview-row"><span>{item.counterparty_name || "Контрагент"}</span><strong>{formatMoney(String(item.amount || "0"), item.currency || "BYN")}</strong></div><small className="od-data-note">{item.purpose || item.date || "Детали операции"}</small></div>;
+  }
+  return null;
+}
+
+function TransactionList({ rows }: { rows: Transaction[] }) {
+  if (!rows.length) return <div className="od-empty">Нет операций для отображения. Запросите данные через BLACKBOX.</div>;
+  return <div className="od-table-wrap"><table className="od-table">
+    <thead><tr><th>ДАТА</th><th>КОНТРАГЕНТ</th><th>НАЗНАЧЕНИЕ</th><th>СУММА</th><th>СТАТУС</th></tr></thead>
+    <tbody>{rows.map(row => <tr key={row.id}>
+      <td className="od-date-cell">{row.date}</td>
+      <td className="od-party">{row.party}<small>{row.ref}</small></td>
+      <td className="od-note-cell">{row.note}</td>
+      <td className={`od-amount ${row.amount > 0 ? "od-in" : ""}`}>{formatMoney(row.amount, "BYN", row.direction !== undefined)}</td>
+      <td><span className="od-state">{row.status}</span></td>
+    </tr>)}</tbody>
+  </table></div>;
+}
+
+function AnalyticsView({ overview }: { overview: Overview | null }) {
+  const rows = overview?.transactions.map(mapTransaction) ?? [];
+  const completedTotal = rows.reduce((sum, item) => sum + Math.abs(item.amount), 0);
   return <div className="od-analytics-view">
     <div className="od-metric-grid">
-      <section className="od-metric-card"><span className="od-overline">ПОСТУПЛЕНИЯ · ДЕКАБРЬ</span><strong>42 800,00 <small>BYN</small></strong><span className="od-metric-change">↑ 8,4% к прошлому месяцу</span></section>
-      <section className="od-metric-card"><span className="od-overline">РАСХОДЫ · ДЕКАБРЬ</span><strong>18 240,50 <small>BYN</small></strong><span className="od-metric-muted">Плановые и операционные</span></section>
-      <section className="od-metric-card"><span className="od-overline">ЧИСТЫЙ ПОТОК</span><strong>+24 559,50 <small>BYN</small></strong><span className="od-metric-change">Положительный баланс периода</span></section>
+      <section className="od-metric-card"><span className="od-overline">ПОСТУПЛЕНИЯ</span><strong>—</strong><span className="od-metric-muted">В архиве не представлены</span></section>
+      <section className="od-metric-card"><span className="od-overline">ИСПОЛНЕННЫЕ ПЛАТЕЖИ</span><strong>{formatMoney(completedTotal)}</strong><span className="od-metric-change">По документам из архива</span></section>
+      <section className="od-metric-card"><span className="od-overline">ПЛАНОВЫЕ ДОКУМЕНТЫ</span><strong>{overview?.metrics.planned_documents ?? "—"}</strong><span className="od-metric-muted">В исходном наборе отсутствуют</span></section>
     </div>
     <section className="od-ledger od-chart-panel">
-      <div className="od-section-head"><div><span className="od-overline">ДИНАМИКА ЗА ПОЛГОДА</span><h2>Поступления и расходы</h2></div><span className="od-view-tag">ИЮНЬ — ДЕКАБРЬ 2026</span></div>
-      <div className="od-chart-legend"><span><i className="od-legend-income"/>Поступления</span><span><i className="od-legend-outcome"/>Расходы</span></div>
-      <div className="od-bars">{bars.map((bar,i)=><div className="od-bar-group" key={bar.label}><div className="od-bar-pair"><span className="od-bar od-bar-income" style={{height:bar.income+"%" ,animationDelay:(i*.07)+"s"}}/><span className="od-bar od-bar-outcome" style={{height:bar.outcome+"%",animationDelay:(i*.07+.08)+"s"}}/></div><small>{bar.label}</small></div>)}</div>
-      <p className="od-chart-footnote">Демонстрационные данные для макета. Источник фактических показателей подключается через банковский API.</p>
+      <div className="od-section-head"><div><span className="od-overline">АРХИВНЫЕ ЗАПИСИ</span><h2>История платёжных документов</h2></div><span className="od-view-tag">{rows.length} документов</span></div>
+      <TransactionList rows={rows} />
+      <p className="od-chart-footnote">В наборе для этого клиента представлены только исполненные платёжные поручения. Поступления и будущие плановые платежи в архиве отсутствуют, поэтому график денежных потоков и прогноз не строятся.</p>
     </section>
   </div>;
 }
 
-function ParticleField() {
-  const fieldRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const field = fieldRef.current;
-    if (!field) return;
-
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const points: Array<{ element: HTMLSpanElement; x: number; y: number }> = [];
-    const count = 78;
-
-    for (let i = 0; i < count; i += 1) {
-      const particle = document.createElement("span");
-      particle.className = "od-particle";
-      const x = ((i * 47 + 13) % 97) + 1;
-      const y = ((i * 71 + 19) % 93) + 3;
-      const size = i % 11 === 0 ? 7 : i % 5 === 0 ? 5 : i % 3 === 0 ? 4 : 3;
-      particle.style.left = `${x}%`;
-      particle.style.top = `${y}%`;
-      particle.style.width = `${size}px`;
-      particle.style.height = `${size}px`;
-      particle.style.animationDelay = `-${(i % 13) * 0.7}s`;
-      particle.style.animationDuration = `${18 + (i % 11) * 2}s`;
-      field.appendChild(particle);
-      points.push({ element: particle, x: (x / 100) * window.innerWidth, y: (y / 100) * window.innerHeight });
-    }
-
-    if (!reducedMotion) {
-      const handleMove = (event: PointerEvent) => {
-        for (const point of points) {
-          const dx = point.x - event.clientX;
-          const dy = point.y - event.clientY;
-          const distance = Math.hypot(dx, dy);
-          const radius = 190;
-          if (distance < radius && distance > 0) {
-            const force = (1 - distance / radius) * 88;
-            point.element.style.translate = `${(dx / distance) * force}px ${(dy / distance) * force}px`;
-            point.element.style.opacity = String(0.45 + (1 - distance / radius) * 0.55);
-          } else {
-            point.element.style.translate = "0 0";
-            point.element.style.opacity = "";
-          }
-        }
-      };
-      const reset = () => {
-        for (const point of points) {
-          point.element.style.translate = "0 0";
-          point.element.style.opacity = "";
-        }
-      };
-      window.addEventListener("pointermove", handleMove, { passive: true });
-      window.addEventListener("blur", reset);
-      return () => {
-        window.removeEventListener("pointermove", handleMove);
-        window.removeEventListener("blur", reset);
-        field.replaceChildren();
-      };
-    }
-
-    return () => field.replaceChildren();
-  }, []);
-
-  return <div className="od-particle-field" ref={fieldRef} aria-hidden="true" />;
-}
-
-function TransactionList({rows,onSelect}:{rows:Transaction[];onSelect:()=>void}) {
- return <div className="od-table-wrap"><table className="od-table"><thead><tr><th>ДАТА</th><th>КОНТРАГЕНТ</th><th>НАЗНАЧЕНИЕ</th><th>СУММА</th><th>СТАТУС</th></tr></thead><tbody>{rows.map(t=><tr key={t.id} onClick={onSelect}><td className="od-date-cell">{t.date}</td><td className="od-party">{t.party}<small>{t.ref}</small></td><td className="od-note-cell">{t.note}</td><td className={t.amount>0?"od-amount od-in":"od-amount"}>{t.amount>0?"+":"−"}{fmt(t.amount)} <small>BYN</small></td><td><span className="od-state">{t.status}</span></td></tr>)}</tbody></table>{rows.length===0&&<div className="od-empty">Операций по этому запросу не найдено.</div>}</div>;
-}
 export default App;

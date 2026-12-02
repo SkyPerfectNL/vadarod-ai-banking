@@ -57,11 +57,19 @@ _PERIOD_PATTERNS = (
     r"через\s+\d+\s+дн\w*",
     r"через\s+месяц",
     r"за\s+год",
+    r"(?:за\s+)?прошл\w*\s+квартал",
+    r"(?:за\s+)?этот\s+квартал",
+    r"(?:за\s+)?следующ\w*\s+квартал",
 )
 _COUNTERPARTY_PATTERN = re.compile(
     r"\b(?:контрагенту?|получател[юь]|получатель|кому|от|из|для|поставщику|поставщик)\s+"
     r"(?P<name>.+?)"
     r"(?=\s+\b(?:за|на|с|по|в размере|суммой|период|кроме|исключая)\b|[,;.!?]|$)",
+    re.IGNORECASE,
+)
+_LEGAL_FORM_COUNTERPARTY_PATTERN = re.compile(
+    r"\bпо\s+(?P<name>(?:ООО|ОАО|ЗАО|ОДО|ИП|ЧУП|УП)\s+.+?)"
+    r"(?=\s+\b(?:за|на|с|в размере|суммой|период|кроме|исключая)\b|[,;.!?]|$)",
     re.IGNORECASE,
 )
 _VERB_COUNTERPARTY_PATTERN = re.compile(
@@ -82,8 +90,12 @@ _LATEST_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _ACCOUNT_PATTERN = re.compile(
-    r"\b(?:основн\w*|текущ\w*|зарплатн\w*|сберегательн\w*)\s+сч[её]т\b"
+    r"\b(?:основн\w*|текущ\w*|зарплатн\w*|сберегательн\w*)\s+сч[её]т(?:а|у|е|ом|ов)?\b"
     r"|\bсч[её]т\s+(?:в\s+)?(?:BYN|EUR|USD|евро|долларах)\b",
+    re.IGNORECASE,
+)
+_IBAN_PATTERN = re.compile(
+    r"(?<![A-Z0-9])BY\s*\d{2}(?:[\s-]?[A-Z0-9]){24}(?![A-Z0-9])",
     re.IGNORECASE,
 )
 _PURPOSE_PATTERN = re.compile(
@@ -133,6 +145,8 @@ class SlotExtractor:
         counterparty_match = _COUNTERPARTY_PATTERN.search(message)
         if counterparty_match is None:
             counterparty_match = _VERB_COUNTERPARTY_PATTERN.search(message)
+        if counterparty_match is None:
+            counterparty_match = _LEGAL_FORM_COUNTERPARTY_PATTERN.search(message)
 
         counterparty = counterparty_match.group("name").strip() if counterparty_match else None
         exclude_counterparty = (
@@ -144,6 +158,7 @@ class SlotExtractor:
                 counterparty = None
 
         account_match = _ACCOUNT_PATTERN.search(message)
+        iban_match = _IBAN_PATTERN.search(message)
         purpose_match = _PURPOSE_PATTERN.search(message)
 
         return AgentSlots(
@@ -152,7 +167,11 @@ class SlotExtractor:
             amount=amount,
             currency=currency,
             period=period,
-            account=account_match.group(0).strip() if account_match else None,
+            account=(
+                re.sub(r"[\s-]", "", iban_match.group(0)).upper()
+                if iban_match
+                else account_match.group(0).strip() if account_match else None
+            ),
             purpose=purpose_match.group("purpose").strip() if purpose_match else None,
             latest_only=True if _LATEST_PATTERN.search(normalized_message) else None,
         )

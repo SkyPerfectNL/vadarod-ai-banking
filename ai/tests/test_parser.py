@@ -146,6 +146,14 @@ def test_extracts_conversational_counterparty_and_relative_period(parser: AgentP
     assert parsed.slots.period == "на прошлой неделе"
 
 
+def test_extracts_legal_entity_after_po_preposition(parser: AgentParser) -> None:
+    parsed = parser.parse_text("Покажи документы по ООО Дельта")
+
+    assert parsed.intent is AgentIntent.SEARCH_TRANSACTION
+    assert parsed.slots.counterparty == "ООО Дельта"
+    assert parsed.slots.period is None
+
+
 def test_extracts_month_and_excluded_counterparty(parser: AgentParser) -> None:
     parsed = parser.parse_text(
         "Найди все платежи за октябрь в BYN, кроме платежей ООО Альфа"
@@ -161,3 +169,12 @@ def test_extracts_latest_only_without_inventing_period(parser: AgentParser) -> N
 
     assert parsed.slots.latest_only is True
     assert parsed.slots.period is None
+
+
+
+def test_extracts_account_in_locative_case_and_forecast_period(parser: AgentParser) -> None:
+    parsed = parser.parse_text("Хватит ли денег на основном счёте до конца этого месяца?")
+
+    assert parsed.intent is AgentIntent.FINANCIAL_FORECAST
+    assert parsed.slots.account == "основном счёте"
+    assert parsed.slots.period == "до конца этого месяца"

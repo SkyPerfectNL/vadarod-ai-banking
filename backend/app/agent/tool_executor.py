@@ -1,13 +1,8 @@
-"""Backend-owned execution boundary for AI-proposed tool calls.
-
-The LLM/Orchestrator can propose only typed ToolCall objects. This executor
-re-validates the call, enforces a deliberately small allow-list, binds every
-operation to the session's client_id, and returns a normalized ToolResult.
-No payment confirmation, signing, or submission operation exists here.
-"""
+"""Backend-owned execution boundary for AI-proposed tool calls."""
 from __future__ import annotations
 
 from typing import Any
+import re
 
 from vadarod_agent.models import (
     AgentIntent,
@@ -18,32 +13,122 @@ from vadarod_agent.models import (
 )
 from vadarod_agent.tool_registry import ToolRegistry, ToolRegistryError
 
+from app.banking.http_adapter import BankingApiError
+
 
 class BankingAdapterUnavailable(RuntimeError):
-    """Raised when no organiser-compatible banking adapter is configured."""
+    """Raised when organiser Mock API credentials are not configured."""
 
 
 class UnavailableBankingAdapter:
-    """Fail-closed adapter used until organiser API specifications are verified."""
+    """Fail-closed adapter used when deployment settings are absent."""
 
-    async def search_documents(self, client_id: str, filters: dict[str, Any]):
+    async def _unavailable(self, *args, **kwargs):
         raise BankingAdapterUnavailable(
-            "Банковский Mock API ещё не настроен. Запрос не отправлялся в банк."
+            "Банковский Mock API не настроен. Запрос не отправлялся."
         )
 
-    async def list_accounts(self, client_id: str):
-        raise BankingAdapterUnavailable(
-            "Банковский Mock API ещё не настроен. Запрос не отправлялся в банк."
-        )
+    get_client_profile = _unavailable
+    list_accounts = _unavailable
+    get_account_balance = _unavailable
+    search_counterparties = _unavailable
+    search_documents = _unavailable
+    get_document = _unavailable
+    get_document_status = _unavailable
+
+
+
+def _normalize_adapter_items(tool_name: ToolName, items: Any) -> list[dict[str, Any]]:
+    """Allow-list every field that may cross from the banking adapter to the agent."""
+    if not isinstance(items, list):
+        raise TypeError("Banking adapter returned an invalid collection")
+    allowed = {
+        ToolName.GET_CLIENT_PROFILE: {"client_id", "name", "bank_name", "accounts_count"},
+        ToolName.LIST_ACCOUNTS: {"accountNumber", "accountSuffix", "clientId"},
+        ToolName.GET_ACCOUNT_BALANCE: {"accountNumber", "clientId", "currency", "balance"},
+        ToolName.SEARCH_COUNTERPARTIES: {
+            "counterparty_id", "name", "unp_masked", "account_masked", "bank", "bic", "client_id"
+        },
+        ToolName.SEARCH_DOCUMENTS: {
+            "id", "docType", "date", "amount", "currency", "counterparty_name",
+            "purpose", "status", "direction", "included_in_forecast"
+        },
+        ToolName.GET_DOCUMENT: {
+            "id", "docType", "date", "amount", "currency", "counterparty_name", "purpose", "status"
+        },
+        ToolName.GET_DOCUMENT_STATUS: {"id", "status"},
+    }.get(tool_name)
+    if allowed is None:
+        raise TypeError("No safe output schema is registered for this tool")
+
+    normalized: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise TypeError("Banking adapter returned an invalid row")
+        row: dict[str, Any] = {}
+        for key in allowed:
+            value = item.get(key)
+            if value is None:
+                continue
+            if key == "direction":
+                if value not in {"inflow", "outflow"}:
+                    raise TypeError("Banking adapter returned an invalid direction")
+                row[key] = value
+                continue
+            if key == "included_in_forecast":
+                if type(value) is not bool:
+                    raise TypeError("Banking adapter returned an invalid forecast inclusion flag")
+                row[key] = value
+                continue
+            if key == "currency" and isinstance(value, dict):
+                nested = {k: value[k] for k in ("code", "alphaCode") if k in value}
+                if not nested or any(not isinstance(v, str) or len(v) > 8 for v in nested.values()):
+                    raise TypeError("Banking adapter returned invalid currency data")
+                row[key] = nested
+                continue
+            if key == "status" and isinstance(value, dict):
+                nested = {k: value[k] for k in ("id", "name") if k in value}
+                if not isinstance(nested.get("name"), str):
+                    raise TypeError("Banking adapter returned invalid status data")
+                if nested.get("id") is not None and not isinstance(nested["id"], (str, int)):
+                    raise TypeError("Banking adapter returned invalid status id")
+                row[key] = nested
+                continue
+            if not isinstance(value, (str, int, float, bool)):
+                raise TypeError("Banking adapter returned a non-scalar field")
+            if isinstance(value, str) and len(value) > 500:
+                raise TypeError("Banking adapter returned an oversized field")
+            if isinstance(value, bool) and key in {"amount", "balance", "accounts_count", "clientId"}:
+                raise TypeError("Banking adapter returned an invalid numeric field")
+            row[key] = value
+
+        if tool_name in {
+            ToolName.SEARCH_DOCUMENTS, ToolName.GET_DOCUMENT, ToolName.GET_DOCUMENT_STATUS
+        }:
+            identifier = row.get("id")
+            if not isinstance(identifier, (str, int)) or isinstance(identifier, bool):
+                raise TypeError("Banking adapter row has no valid identifier")
+            row["id"] = str(identifier)
+        if tool_name is ToolName.LIST_ACCOUNTS:
+            suffix = row.get("accountSuffix")
+            if not isinstance(suffix, str) or not re.fullmatch(r"\d{4}", suffix):
+                raise TypeError("Banking adapter row has no safe account suffix")
+        normalized.append(row)
+    return normalized
 
 
 class ToolExecutor:
-    """Validate and execute the backend-supported subset of agent tools."""
+    """Validate tools, bind them to a session client, and enforce a strict allow-list."""
 
     ALLOWED_TOOLS = frozenset(
         {
-            ToolName.SEARCH_DOCUMENTS,
+            ToolName.GET_CLIENT_PROFILE,
             ToolName.LIST_ACCOUNTS,
+            ToolName.GET_ACCOUNT_BALANCE,
+            ToolName.SEARCH_COUNTERPARTIES,
+            ToolName.SEARCH_DOCUMENTS,
+            ToolName.GET_DOCUMENT,
+            ToolName.GET_DOCUMENT_STATUS,
         }
     )
 
@@ -62,50 +147,85 @@ class ToolExecutor:
             return self._failure(
                 tool_call,
                 "TOOL_NOT_ALLOWED",
-                "Этот инструмент не разрешён на стороне Backend.",
+                "Этот инструмент пока не разрешён на стороне Backend.",
             )
-
         try:
             validated = self._registry.create_call(
                 tool_call.tool_name, intent, tool_call.arguments
-            )
-            validated = validated.model_copy(
-                update={"tool_call_id": tool_call.tool_call_id}
-            )
-            requested_client = validated.arguments.get("client_id")
-            if requested_client != client_id:
+            ).model_copy(update={"tool_call_id": tool_call.tool_call_id})
+            args = validated.arguments
+            requested_client = args.get("client_id")
+            if requested_client is not None and str(requested_client) != str(client_id):
                 return self._failure(
                     tool_call,
                     "CLIENT_SCOPE_MISMATCH",
                     "Инструмент запрошен вне области доступа текущей сессии.",
                 )
 
-            if validated.tool_name is ToolName.SEARCH_DOCUMENTS:
-                items = await self._banking.search_documents(
-                    client_id, validated.arguments["filters"]
-                )
-            elif validated.tool_name is ToolName.LIST_ACCOUNTS:
+            name = validated.tool_name
+            if name is ToolName.GET_CLIENT_PROFILE:
+                items = [await self._banking.get_client_profile(client_id)]
+            elif name is ToolName.LIST_ACCOUNTS:
                 items = await self._banking.list_accounts(client_id)
-            else:  # Defensive: keep the executor fail-closed if the enum grows.
+            elif name is ToolName.GET_ACCOUNT_BALANCE:
+                # The adapter resolves the supplied IBAN/suffix against the
+                # session client's profile before making the balance request.
+                items = [
+                    await self._banking.get_account_balance(
+                        client_id, args["account_id"]
+                    )
+                ]
+            elif name is ToolName.SEARCH_COUNTERPARTIES:
+                items = await self._banking.search_counterparties(
+                    client_id, args["query"]
+                )
+            elif name is ToolName.SEARCH_DOCUMENTS:
+                filters = dict(args["filters"])
+                if intent is AgentIntent.PREPARE_REPEAT_PAYMENT:
+                    # A repeat-payment proposal must be based on a completed
+                    # historical transaction, never a future scheduled item.
+                    filters["latest_only"] = True
+                items = await self._banking.search_documents(client_id, filters)
+            elif name is ToolName.GET_DOCUMENT:
+                items = [
+                    await self._banking.get_document(
+                        client_id, args["document_id"]
+                    )
+                ]
+            elif name is ToolName.GET_DOCUMENT_STATUS:
+                items = [
+                    await self._banking.get_document_status(
+                        client_id, args["document_id"]
+                    )
+                ]
+            else:
                 return self._failure(
                     tool_call,
                     "TOOL_NOT_ALLOWED",
-                    "Этот инструмент не разрешён на стороне Backend.",
+                    "Этот инструмент пока не разрешён на стороне Backend.",
                 )
 
-            if not isinstance(items, list) or any(
-                not isinstance(item, dict) for item in items
-            ):
-                raise TypeError("Banking adapter returned an invalid collection")
+            items = _normalize_adapter_items(name, items)
+
+            # Defence in depth: reject a balance response that does not repeat
+            # the active session client identity. No raw upstream body is exposed.
+            if name is ToolName.GET_ACCOUNT_BALANCE:
+                if str(items[0].get("clientId")) != str(int(client_id)):
+                    return self._failure(
+                        tool_call,
+                        "CLIENT_SCOPE_MISMATCH",
+                        "Остаток не относится к клиенту текущей сессии.",
+                    )
 
             source_ids = [
                 str(item["id"])
                 for item in items
                 if isinstance(item.get("id"), (str, int))
+                and not isinstance(item.get("id"), bool)
             ]
             return ToolResult(
                 tool_call_id=validated.tool_call_id,
-                tool_name=validated.tool_name,
+                tool_name=name,
                 success=True,
                 data={"items": items},
                 source_ids=source_ids,
@@ -120,8 +240,15 @@ class ToolExecutor:
             return self._failure(
                 tool_call,
                 "BANKING_API_NOT_CONFIGURED",
-                "Банковский Mock API ещё не настроен. Запрос не отправлялся в банк.",
+                "Банковский Mock API не настроен. Запрос не отправлялся.",
                 retryable=True,
+            )
+        except BankingApiError as exc:
+            return self._failure(
+                tool_call,
+                exc.code,
+                exc.message,
+                retryable=exc.retryable,
             )
         except Exception:
             # Do not expose upstream payloads, exception text, or credentials.
