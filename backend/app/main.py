@@ -544,7 +544,10 @@ async def chat(payload: ChatRequest, request: Request):
 
     # Allocate the workflow before recording its first audit events so that
     # intent, clarification and tool events share one correlation identifier.
-    if agent_response.status is AgentStatus.NEEDS_CLARIFICATION or tool_action is not None:
+    if (
+        agent_response.status in {AgentStatus.NEEDS_CLARIFICATION, AgentStatus.AWAITING_CONFIRMATION}
+        or tool_action is not None
+    ):
         workflow_id = next_context.workflow_id or f"wf_{uuid4().hex}"
         next_context = next_context.model_copy(update={"workflow_id": workflow_id})
         agent_response = agent_response.model_copy(update={"workflow_id": workflow_id})
@@ -588,6 +591,63 @@ async def chat(payload: ChatRequest, request: Request):
             status="needs_clarification",
         )
 
+    if agent_response.status is AgentStatus.AWAITING_CONFIRMATION:
+        if "payment_confirmation" in agent_response.required_fields:
+            event_type = "PAYMENT_CONFIRMATION_REQUIRED"
+            outcome = "awaiting_user_approval"
+            step = "awaiting_confirmation"
+        elif "payment_retry" in agent_response.required_fields:
+            event_type = "PAYMENT_RETRY_REQUIRED"
+            outcome = "awaiting_recovery_decision"
+            step = "awaiting_retry_decision"
+        else:
+            event_type = None
+        if event_type is not None:
+            store.append_audit_event(
+                request_id=request_id,
+                session_id=payload.session_id,
+                workflow_id=next_context.workflow_id,
+                event_type=event_type,
+                actor="agent",
+                outcome=outcome,
+                metadata={"required_field_count": 1},
+            )
+            _ensure_session_workflow(
+                store,
+                workflow_id=next_context.workflow_id,
+                session_id=payload.session_id,
+                intent=AgentIntent.PREPARE_NEW_PAYMENT.value,
+                initial_status="awaiting_confirmation",
+            )
+            store.update_workflow(
+                next_context.workflow_id,
+                collected_slots=next_context.collected_slots.model_dump(mode="json"),
+                current_step=step,
+                status="awaiting_confirmation",
+            )
+
+    if (
+        tool_action is None
+        and agent_response.intent is AgentIntent.PREPARE_NEW_PAYMENT
+        and agent_response.status is AgentStatus.COMPLETED
+        and next_context.workflow_id
+    ):
+        store.append_audit_event(
+            request_id=request_id,
+            session_id=payload.session_id,
+            workflow_id=next_context.workflow_id,
+            event_type="PAYMENT_WORKFLOW_CANCELLED",
+            actor="user",
+            outcome="cancelled",
+            metadata={},
+        )
+        store.update_workflow(
+            next_context.workflow_id,
+            collected_slots=next_context.collected_slots.model_dump(mode="json"),
+            current_step="cancelled_or_recovery_abandoned",
+            status="completed",
+        )
+
     if tool_action is not None and tool_action.tool_call is not None:
         workflow_id = next_context.workflow_id
         _ensure_session_workflow(
@@ -622,6 +682,22 @@ async def chat(payload: ChatRequest, request: Request):
                 current_step="tool_execution",
                 status="processing",
             )
+            if (
+                tool_call.tool_name.value == "create_payment_draft"
+                and payload.context is not None
+                and payload.context.payment_retry_pending
+            ):
+                store.append_audit_event(
+                    request_id=request_id,
+                    session_id=payload.session_id,
+                    workflow_id=workflow_id,
+                    event_type="PAYMENT_DRAFT_RETRY_STARTED",
+                    actor="user",
+                    outcome="retrying_same_attempt",
+                    resource_id=tool_call.tool_call_id,
+                    metadata={},
+                )
+
             store.append_audit_event(
                 request_id=request_id,
                 session_id=payload.session_id,
@@ -756,6 +832,17 @@ async def chat(payload: ChatRequest, request: Request):
                     assistant_message = f"Доступных счетов: {len(items)}."
                 if tool_name != "create_payment_draft":
                     response_status = AgentStatus.COMPLETED
+                    current_context = current_context.model_copy(
+                        update={"payment_attempt_id": None, "payment_retry_pending": False}
+                    )
+                else:
+                    current_context = current_context.model_copy(
+                        update={
+                            "payment_confirmation_pending": False,
+                            "payment_retry_pending": False,
+                            "payment_attempt_id": None,
+                        }
+                    )
                 current_response = current_response.model_copy(
                     update={
                         "status": response_status,
@@ -768,15 +855,40 @@ async def chat(payload: ChatRequest, request: Request):
                     update={"pending_tool_call_id": None, "pending_tool_name": None}
                 )
             else:
+                tool_name = tool_call.tool_name.value
+                if tool_name == "create_payment_draft" and result.error and result.error.retryable:
+                    failure_message = (
+                        "Backend не подтвердил результат создания черновика. Не начинайте новый платёж. "
+                        "Ответьте «повторить», чтобы восстановить результат с тем же ключом идемпотентности, "
+                        "или «нет», чтобы отменить восстановление. Подписание и отправка не выполнялись."
+                    )
+                    current_context = current_context.model_copy(
+                        update={
+                            "pending_tool_call_id": None,
+                            "pending_tool_name": None,
+                            "payment_confirmation_pending": False,
+                            "payment_retry_pending": True,
+                        }
+                    )
+                else:
+                    failure_message = (
+                        result.error.message if result.error else "Не удалось выполнить банковский инструмент."
+                    )
+                    current_context = current_context.model_copy(
+                        update={
+                            "pending_tool_call_id": None,
+                            "pending_tool_name": None,
+                            "payment_confirmation_pending": False,
+                            "payment_retry_pending": False,
+                            "payment_attempt_id": None,
+                        }
+                    )
                 current_response = current_response.model_copy(
                     update={
                         "status": AgentStatus.FAILED,
-                        "assistant_message": result.error.message,
+                        "assistant_message": failure_message,
                         "data": None,
                     }
-                )
-                current_context = current_context.model_copy(
-                    update={"pending_tool_call_id": None, "pending_tool_name": None}
                 )
 
             next_action = next(

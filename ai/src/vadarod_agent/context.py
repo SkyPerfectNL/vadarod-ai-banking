@@ -127,7 +127,8 @@ class AgentContextManager:
         if field_name == "account":
             compact = re.sub(r"[\s-]", "", answer).upper()
             if re.fullmatch(r"BY\d{2}[A-Z]{4}\d{20}", compact):
-                return compact
+                # Session context stores only a suffix, never a full IBAN.
+                return compact[-4:]
             if re.fullmatch(r"\d{4}", compact):
                 return compact
             if re.fullmatch(r"(?:основн\w*|текущ\w*|зарплатн\w*|сберегательн\w*)\s+сч[её]т(?:а|у|ом|ов)?", answer, re.IGNORECASE):

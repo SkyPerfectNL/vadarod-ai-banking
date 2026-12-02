@@ -93,6 +93,9 @@ class AgentContext(StrictModel):
     forecast_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     pending_tool_call_id: str | None = Field(default=None, max_length=128)
     pending_tool_name: ToolName | None = None
+    payment_confirmation_pending: bool = False
+    payment_retry_pending: bool = False
+    payment_attempt_id: str | None = Field(default=None, max_length=128)
 
 
 class AgentInput(StrictModel):

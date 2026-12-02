@@ -382,7 +382,10 @@ class SQLiteStore:
         result_refs: list[str] | None = None,
         status: str | None = None,
     ) -> Workflow:
-        allowed_statuses = {"processing", "needs_clarification", "completed", "failed", "cancelled"}
+        allowed_statuses = {
+            "processing", "needs_clarification", "awaiting_confirmation",
+            "completed", "failed", "cancelled",
+        }
         with self._transaction() as connection:
             row = connection.execute(
                 "SELECT * FROM workflows WHERE workflow_id = ?", (workflow_id,)

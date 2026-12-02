@@ -2,9 +2,11 @@ import asyncio
 from uuid import uuid4
 
 from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter
+from app.banking.payment_service import PaymentDraftPreparationService
 from app.main import app
 from app.storage.sqlite import SQLiteStore
-from vadarod_agent.models import AgentIntent, ToolCall, ToolName
+from vadarod_agent import AgentOrchestrator
+from vadarod_agent.models import AgentIntent, ToolCall, ToolError, ToolName, ToolResult
 
 
 class FakeBankingAdapter:
@@ -278,3 +280,167 @@ def test_audit_redacts_sensitive_values_even_under_neutral_metadata_keys():
     assert "[REDACTED_SECRET]" in serialized
     assert events[0]["metadata"]["safe_count"] == 2
     store.close()
+
+
+def test_new_payment_requires_yes_then_creates_draft_without_persisting_full_iban(monkeypatch):
+    monkeypatch.setattr(app.state, "orchestrator", AgentOrchestrator())
+    monkeypatch.setattr(app.state, "tool_executor", ToolExecutor(FakeBankingAdapter(), store=app.state.store))
+    session_id = f"sess_{uuid4().hex}"
+    client_id = f"client_{uuid4().hex}"
+    app.state.store.create_session(session_id, client_id)
+    captured = {}
+
+    async def fake_prepare(
+        self,
+        *,
+        client_id,
+        session_id,
+        request_id,
+        tool_call_id,
+        validated_payment,
+    ):
+        captured.update(
+            client_id=client_id,
+            session_id=session_id,
+            tool_call_id=tool_call_id,
+            validated_payment=validated_payment,
+        )
+        return {
+            "id": "draft_synthetic_001",
+            "payment_status": "draft",
+            "amount": "500.00",
+            "currency": "BYN",
+            "counterparty_name": "ООО АСТРА",
+            "counterparty_account_masked": "BY**...9999",
+            "payer_account_masked": "BY**...0000",
+            "purpose": "Оплата поставки",
+            "review_fingerprint": "sha256:synthetic",
+            "expires_at": "2026-12-02T14:00:00+00:00",
+            "version": 1,
+            "submitted": False,
+        }
+
+    monkeypatch.setattr(PaymentDraftPreparationService, "prepare", fake_prepare)
+
+    def send(message):
+        return client.post(
+            "/api/v1/chat/messages",
+            json={"session_id": session_id, "client_id": client_id, "message": message},
+        )
+
+    assert send("Переведи денег").json()["status"] == "needs_clarification"
+    assert send("500 BYN").json()["status"] == "needs_clarification"
+    assert send("ООО АСТРА").json()["status"] == "needs_clarification"
+    full_iban = "BY69BPSB30121159460179330000"
+    assert send(full_iban).json()["status"] == "needs_clarification"
+    review = send("Оплата поставки")
+    assert review.status_code == 200
+    assert review.json()["status"] == "awaiting_confirmation"
+    assert review.json()["required_fields"] == ["payment_confirmation"]
+
+    saved_before_approval = app.state.store.get_session(session_id)
+    assert saved_before_approval["context"]["collected_slots"]["account"] == "0000"
+    assert full_iban not in str(saved_before_approval["context"])
+    events_before_approval = app.state.store.list_audit_events(session_id=session_id)
+    assert any(event["event_type"] == "PAYMENT_CONFIRMATION_REQUIRED" for event in events_before_approval)
+    assert not any(
+        event["event_type"] == "TOOL_CALL_STARTED"
+        and event["metadata"].get("tool_name") == "create_payment_draft"
+        for event in events_before_approval
+    )
+
+    created = send("да")
+    assert created.status_code == 200
+    assert created.json()["status"] == "awaiting_confirmation"
+    assert created.json()["data"]["type"] == "payment_draft"
+    assert captured["validated_payment"]["account_id"] == "0000"
+    assert captured["validated_payment"]["amount"] == "500"
+    assert captured["validated_payment"]["currency"] == "BYN"
+    assert captured["tool_call_id"]
+
+    saved_after_creation = app.state.store.get_session(session_id)
+    assert saved_after_creation["context"]["payment_attempt_id"] is None
+    assert saved_after_creation["context"]["payment_confirmation_pending"] is False
+    assert full_iban not in str(app.state.store.list_audit_events(session_id=session_id))
+
+
+def test_ambiguous_payment_timeout_retry_reuses_same_tool_call_id(monkeypatch):
+    monkeypatch.setattr(app.state, "orchestrator", AgentOrchestrator())
+    session_id = f"sess_{uuid4().hex}"
+    client_id = f"client_{uuid4().hex}"
+    app.state.store.create_session(session_id, client_id)
+
+    class RetryOnceExecutor:
+        def __init__(self):
+            self.tool_call_ids = []
+
+        async def execute(self, tool_call, **kwargs):
+            self.tool_call_ids.append(tool_call.tool_call_id)
+            if len(self.tool_call_ids) == 1:
+                return ToolResult(
+                    tool_call_id=tool_call.tool_call_id,
+                    tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+                    success=False,
+                    error=ToolError(
+                        code="BANKING_TIMEOUT",
+                        message="Банк не подтвердил результат запроса.",
+                        retryable=True,
+                    ),
+                )
+            return ToolResult(
+                tool_call_id=tool_call.tool_call_id,
+                tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+                success=True,
+                data={
+                    "items": [{
+                        "id": "draft_recovered_001",
+                        "payment_status": "draft",
+                        "amount": "500.00",
+                        "currency": "BYN",
+                        "counterparty_name": "ООО АСТРА",
+                        "counterparty_account_masked": "BY**...9999",
+                        "payer_account_masked": "BY**...1234",
+                        "purpose": "Оплата поставки",
+                        "review_fingerprint": "sha256:recovered",
+                        "expires_at": "2026-12-02T14:00:00+00:00",
+                        "version": 1,
+                        "submitted": False,
+                    }]
+                },
+                source_ids=["draft_recovered_001"],
+            )
+
+    retry_executor = RetryOnceExecutor()
+    monkeypatch.setattr(app.state, "tool_executor", retry_executor)
+
+    def send(message):
+        return client.post(
+            "/api/v1/chat/messages",
+            json={"session_id": session_id, "client_id": client_id, "message": message},
+        )
+
+    send("Переведи денег")
+    send("500 BYN")
+    send("ООО АСТРА")
+    send("1234")
+    review = send("Оплата поставки")
+    assert review.json()["status"] == "awaiting_confirmation"
+
+    failed = send("да")
+    assert failed.json()["status"] == "failed"
+    failed_context = app.state.store.get_session(session_id)["context"]
+    assert failed_context["payment_retry_pending"] is True
+    attempt_id = failed_context["payment_attempt_id"]
+    assert attempt_id == retry_executor.tool_call_ids[0]
+
+    recovered = send("повторить")
+    assert recovered.status_code == 200
+    assert recovered.json()["status"] == "awaiting_confirmation"
+    assert recovered.json()["data"]["type"] == "payment_draft"
+    assert retry_executor.tool_call_ids[1] == attempt_id
+    recovered_events = app.state.store.list_audit_events(session_id=session_id)
+    assert any(event["event_type"] == "PAYMENT_DRAFT_RETRY_STARTED" for event in recovered_events)
+
+    recovered_context = app.state.store.get_session(session_id)["context"]
+    assert recovered_context["payment_retry_pending"] is False
+    assert recovered_context["payment_attempt_id"] is None

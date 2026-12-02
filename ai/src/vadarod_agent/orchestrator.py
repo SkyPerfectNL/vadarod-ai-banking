@@ -10,6 +10,7 @@ import re
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from uuid import uuid4
 
 from .context import AgentContextManager
 from .llm import (
@@ -305,6 +306,72 @@ class AgentOrchestrator:
         payload: AgentInput,
         parsed: ParsedMessage,
     ) -> tuple[AgentResponse, AgentContext]:
+        previous = payload.context
+        answer = payload.message.strip().casefold().replace("ё", "е")
+
+        # A pending approval is a one-time gate. No free-form message can
+        # accidentally authorize the bank write.
+        if previous and previous.payment_confirmation_pending:
+            if answer in {"да", "подтверждаю", "подтвердить", "создавай", "создать", "yes"}:
+                confirmed = previous.model_copy(
+                    update={"payment_confirmation_pending": False, "pending_question": None}
+                )
+                return self._payment_draft_tool_response(payload, confirmed)
+            if answer in {"нет", "отмена", "отмени", "не надо", "стоп", "cancel", "no"}:
+                cancelled = previous.model_copy(
+                    update={
+                        "payment_confirmation_pending": False,
+                        "payment_retry_pending": False,
+                        "payment_attempt_id": None,
+                        "pending_question": None,
+                    }
+                )
+                return self._reply(
+                    payload, cancelled, AgentIntent.PREPARE_NEW_PAYMENT, AgentStatus.COMPLETED,
+                    "Подготовка платёжного черновика отменена. Банковский документ не создавался.",
+                )
+            return self._payment_confirmation_response(
+                payload,
+                previous,
+                previous.pending_question or "Подтвердите создание черновика ответом «да» или отмените ответом «нет».",
+            )
+
+        # A retryable create timeout is ambiguous. Block all new payment actions
+        # until the same idempotency key is replayed or recovery is cancelled.
+        if previous and previous.payment_retry_pending:
+            if answer in {"повтори", "повторить", "повтори создание", "повторить создание", "retry"}:
+                retry_context = previous.model_copy(
+                    update={
+                        "payment_retry_pending": False,
+                        "workflow_id": None,
+                        "pending_tool_call_id": None,
+                        "pending_tool_name": None,
+                    }
+                )
+                return self._payment_draft_tool_response(payload, retry_context)
+            if answer in {"нет", "отмена", "отмени", "не надо", "стоп", "cancel", "no"}:
+                cancelled = previous.model_copy(
+                    update={
+                        "payment_retry_pending": False,
+                        "payment_attempt_id": None,
+                        "pending_question": None,
+                    }
+                )
+                return self._reply(
+                    payload, cancelled, AgentIntent.PREPARE_NEW_PAYMENT, AgentStatus.COMPLETED,
+                    "Повтор отменён. Состояние предыдущего банковского запроса не подтверждено; перед новой оплатой проверьте список черновиков.",
+                )
+            return self._payment_retry_response(payload, previous)
+
+        # Even if the user sends a full IBAN, reduce it before the context
+        # manager can place it into AgentSlots or a persisted session snapshot.
+        if parsed.slots.account:
+            compact_account = re.sub(r"[\s-]", "", parsed.slots.account).upper()
+            if re.fullmatch(r"BY\d{2}[A-Z]{4}\d{20}", compact_account):
+                parsed = parsed.model_copy(
+                    update={"slots": parsed.slots.model_copy(update={"account": compact_account[-4:]})}
+                )
+
         context = self._context_manager.update(payload.context, parsed, payload.message)
         intent = context.active_intent or AgentIntent.UNKNOWN
         slots = context.collected_slots
@@ -414,14 +481,30 @@ class AgentOrchestrator:
             if slots.currency is None:
                 return self._clarification(
                     payload, context, intent,
-                    "В какой валюте указана сумма? Поддерживаются BYN, EUR и USD.",
+                    "Укажите валюту платежа. Для платёжного документа PAYDOCBY сейчас поддерживается BYN.",
+                    "currency",
+                )
+            if slots.currency != "BYN":
+                slots = slots.model_copy(update={"currency": None})
+                context = context.model_copy(update={"collected_slots": slots})
+                return self._clarification(
+                    payload, context, intent,
+                    "Для платёжного документа PAYDOCBY доступна только валюта BYN. Укажите сумму в BYN.",
                     "currency",
                 )
             if not slots.counterparty:
                 return self._clarification(
                     payload, context, intent,
-                    "Кому нужно перевести деньги? Укажите точное наименование получателя.",
+                    "Кому нужно подготовить платёж? Укажите точное название контрагента из банковского справочника.",
                     "counterparty",
+                )
+            if not slots.account or not re.fullmatch(r"\d{4}", slots.account):
+                slots = slots.model_copy(update={"account": None})
+                context = context.model_copy(update={"collected_slots": slots})
+                return self._clarification(
+                    payload, context, intent,
+                    "Укажите последние четыре цифры счёта списания. Полный IBAN присылать не нужно.",
+                    "account",
                 )
             if not slots.purpose:
                 return self._clarification(
@@ -429,13 +512,25 @@ class AgentOrchestrator:
                     "Укажите назначение платежа.",
                     "purpose",
                 )
-            return self._reply(
-                payload,
-                context,
-                intent,
-                AgentStatus.FAILED,
-                "Параметры платежа собраны, но создание нового банковского черновика ещё не подключено. Ничего не создано и не отправлено.",
+
+            attempt_id = context.payment_attempt_id or str(uuid4())
+            question = (
+                "Проверьте реквизиты перед созданием банковского черновика:\n"
+                f"Получатель: {slots.counterparty}\n"
+                f"Сумма: {slots.amount} {slots.currency}\n"
+                f"Счёт списания: •••• {slots.account}\n"
+                f"Назначение: {slots.purpose}\n\n"
+                "Создать черновик? Ответьте «да» или «нет». До вашего подтверждения запрос в банк не отправляется."
             )
+            context = context.model_copy(
+                update={
+                    "payment_confirmation_pending": True,
+                    "payment_retry_pending": False,
+                    "payment_attempt_id": attempt_id,
+                    "pending_question": question,
+                }
+            )
+            return self._payment_confirmation_response(payload, context, question)
 
         if intent is AgentIntent.PAYMENT_SUBMISSION_REQUEST:
             return self._reply(
@@ -568,6 +663,26 @@ class AgentOrchestrator:
             update={"pending_tool_call_id": None, "pending_tool_name": None}
         )
         if not tool_result.success:
+            if tool_result.tool_name is ToolName.CREATE_PAYMENT_DRAFT:
+                retryable = bool(tool_result.error and tool_result.error.retryable)
+                retry_context = clean_context.model_copy(
+                    update={
+                        "payment_retry_pending": retryable,
+                        "payment_attempt_id": context.payment_attempt_id if retryable else None,
+                    }
+                )
+                if retryable:
+                    return self._reply(
+                        payload, retry_context, intent, AgentStatus.FAILED,
+                        "Backend не подтвердил результат создания черновика. Не начинайте новый платёж. "
+                        + "Ответьте «повторить», чтобы восстановить результат с тем же ключом идемпотентности, "
+                        + "или «нет», чтобы отменить восстановление. Подписание и отправка не выполнялись.",
+                    )
+                return self._reply(
+                    payload, retry_context, intent, AgentStatus.FAILED,
+                    "Создание черновика отклонено. Исправьте данные или настройки и начните подготовку заново. "
+                    + "Подписание и отправка не выполнялись.",
+                )
             message = (
                 tool_result.error.message
                 if tool_result.error is not None
@@ -592,6 +707,35 @@ class AgentOrchestrator:
                 AgentStatus.FAILED,
                 "Backend вернул результат в неподдерживаемом формате. Продолжение остановлено.",
             )
+
+        if tool_result.tool_name is ToolName.CREATE_PAYMENT_DRAFT:
+            if len(items) != 1:
+                return self._reply(
+                    payload,
+                    clean_context.model_copy(update={"payment_attempt_id": None, "payment_retry_pending": False}),
+                    intent,
+                    AgentStatus.FAILED,
+                    "Backend вернул неоднозначный результат создания черновика. Проверьте банковские документы перед новой попыткой.",
+                )
+            completed_context = clean_context.model_copy(
+                update={
+                    "payment_attempt_id": None,
+                    "payment_retry_pending": False,
+                    "payment_confirmation_pending": False,
+                }
+            )
+            response = AgentResponse(
+                session_id=payload.session_id,
+                request_id=payload.request_id,
+                status=AgentStatus.AWAITING_CONFIRMATION,
+                assistant_message="Черновик создан. Проверьте реквизиты в защищённом интерфейсе; подписание и отправка не выполнялись.",
+                intent=intent,
+                slots=completed_context.collected_slots,
+                data={"type": "payment_draft", "payment": items[0]},
+                source_ids=tool_result.source_ids,
+                workflow_id=completed_context.workflow_id,
+            )
+            return response, completed_context
 
         if intent is AgentIntent.FINANCIAL_FORECAST:
             if tool_result.tool_name is ToolName.LIST_ACCOUNTS:
@@ -976,8 +1120,12 @@ class AgentOrchestrator:
         tool_name: ToolName,
         arguments: dict,
         message: str,
+        *,
+        tool_call_id: str | None = None,
     ) -> tuple[AgentResponse, AgentContext]:
         tool_call = self._tool_registry.create_call(tool_name, intent, arguments)
+        if tool_call_id is not None:
+            tool_call = tool_call.model_copy(update={"tool_call_id": tool_call_id})
         context = context.model_copy(
             update={
                 "pending_tool_call_id": tool_call.tool_call_id,
@@ -995,6 +1143,93 @@ class AgentOrchestrator:
             workflow_id=context.workflow_id,
         )
         return response, context
+
+    def _payment_draft_tool_response(
+        self,
+        payload: AgentInput,
+        context: AgentContext,
+    ) -> tuple[AgentResponse, AgentContext]:
+        attempt_id = context.payment_attempt_id
+        slots = context.collected_slots
+        if (
+            not attempt_id
+            or slots.amount is None
+            or slots.currency != "BYN"
+            or not slots.counterparty
+            or not slots.account
+            or not re.fullmatch(r"\d{4}", slots.account)
+            or not slots.purpose
+        ):
+            return self._reply(
+                payload, context, AgentIntent.PREPARE_NEW_PAYMENT, AgentStatus.FAILED,
+                "Не удалось восстановить проверенные параметры платежа. Создание черновика остановлено; начните подготовку заново.",
+            )
+        payment = {
+            "account_id": slots.account,
+            "counterparty": slots.counterparty,
+            "amount": str(slots.amount),
+            "currency": slots.currency,
+            "purpose": slots.purpose,
+        }
+        ready_context = context.model_copy(
+            update={
+                "payment_confirmation_pending": False,
+                "payment_retry_pending": False,
+                "pending_question": None,
+            }
+        )
+        return self._tool_response(
+            payload,
+            ready_context,
+            AgentIntent.PREPARE_NEW_PAYMENT,
+            ToolName.CREATE_PAYMENT_DRAFT,
+            {"client_id": payload.client_id, "validated_payment": payment},
+            "Подготавливаю банковский черновик. Подписание и отправка не выполняются.",
+            tool_call_id=attempt_id,
+        )
+
+    @staticmethod
+    def _payment_confirmation_response(
+        payload: AgentInput,
+        context: AgentContext,
+        question: str,
+    ) -> tuple[AgentResponse, AgentContext]:
+        response = AgentResponse(
+            session_id=payload.session_id,
+            request_id=payload.request_id,
+            status=AgentStatus.AWAITING_CONFIRMATION,
+            assistant_message=question,
+            intent=AgentIntent.PREPARE_NEW_PAYMENT,
+            slots=context.collected_slots,
+            required_fields=["payment_confirmation"],
+            actions=[AgentAction(action_type="ask_clarification", question=question)],
+            workflow_id=context.workflow_id,
+        )
+        return response, context
+
+    @staticmethod
+    def _payment_retry_response(
+        payload: AgentInput,
+        context: AgentContext,
+    ) -> tuple[AgentResponse, AgentContext]:
+        question = (
+            "Банк не подтвердил результат предыдущего запроса. Не начинайте новый платёж. "
+            "Чтобы безопасно восстановить результат с прежним ключом идемпотентности, "
+            "ответьте «повторить». Чтобы отменить восстановление, ответьте «нет»."
+        )
+        next_context = context.model_copy(update={"pending_question": question, "workflow_id": None})
+        response = AgentResponse(
+            session_id=payload.session_id,
+            request_id=payload.request_id,
+            status=AgentStatus.AWAITING_CONFIRMATION,
+            assistant_message=question,
+            intent=AgentIntent.PREPARE_NEW_PAYMENT,
+            slots=context.collected_slots,
+            required_fields=["payment_retry"],
+            actions=[AgentAction(action_type="ask_clarification", question=question)],
+            workflow_id=context.workflow_id,
+        )
+        return response, next_context
 
     @staticmethod
     def _reply(
