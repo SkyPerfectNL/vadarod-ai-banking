@@ -76,6 +76,7 @@ class AgentSlots(StrictModel):
     latest_only: bool | None = None
     reserve_amount: Decimal | None = Field(default=None, ge=Decimal("0"), max_digits=16, decimal_places=2)
     reserve_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    reserve_amount_invalid: bool | None = None
     amount_ambiguous: bool | None = None
     no_additional_expense: bool | None = None
 

@@ -1059,3 +1059,52 @@ def test_what_if_negative_expense_requires_correction_and_never_calls_tool() -> 
     assert context.pending_field == "amount"
     assert "не может быть отрицательной" in response.assistant_message
     assert all(action.action_type != "call_tool" for action in response.actions)
+
+def test_affordability_question_is_classified_as_forecast_not_what_if() -> None:
+    response, context = AgentOrchestrator().plan(
+        _input("Хватит ли денег на расходы до конца месяца?")
+    )
+
+    assert response.intent is AgentIntent.FINANCIAL_FORECAST
+    assert context.active_intent is AgentIntent.FINANCIAL_FORECAST
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_explicit_counterfactual_expense_is_classified_as_what_if() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Что будет, если я потрачу 500 BYN?")
+    )
+
+    assert response.intent is AgentIntent.WHAT_IF_SIMULATION
+    assert response.status is AgentStatus.PROCESSING
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.SIMULATE_WHAT_IF
+    assert call.arguments["additional_expense"] == "500"
+    assert call.arguments["currency"] == "BYN"
+
+
+def test_negated_future_expense_is_not_treated_as_positive_what_if() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Что будет, если я не буду тратить 500 BYN?")
+    )
+
+    assert response.intent is AgentIntent.WHAT_IF_SIMULATION
+    assert response.status is AgentStatus.PROCESSING
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.SIMULATE_WHAT_IF
+    assert call.arguments["additional_expense"] == "0.00"
+    assert call.arguments["currency"] == "BYN"
+
+
+def test_negative_what_if_reserve_fails_without_calling_backend() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Что будет, если я потрачу 500 BYN и оставлю резерв -100 BYN?")
+    )
+
+    assert response.intent is AgentIntent.WHAT_IF_SIMULATION
+    assert response.status is AgentStatus.FAILED
+    assert "резерв не может быть отрицательным" in response.assistant_message.casefold()
+    assert all(action.action_type != "call_tool" for action in response.actions)

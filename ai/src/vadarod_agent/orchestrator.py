@@ -371,6 +371,15 @@ class AgentOrchestrator:
         intent = context.active_intent or AgentIntent.UNKNOWN
         slots = context.collected_slots
 
+        if intent is AgentIntent.WHAT_IF_SIMULATION and slots.reserve_amount_invalid:
+            return self._reply(
+                payload,
+                context,
+                intent,
+                AgentStatus.FAILED,
+                "Минимальный резерв не может быть отрицательным. Сценарий не рассчитан; укажите ноль или положительную сумму резерва.",
+            )
+
         if (
             intent in {AgentIntent.SEARCH_TRANSACTION, AgentIntent.PREPARE_NEW_PAYMENT, AgentIntent.WHAT_IF_SIMULATION}
             and _NEGATIVE_MONEY_PATTERN.search(payload.message)
