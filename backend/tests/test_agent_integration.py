@@ -134,7 +134,16 @@ def test_chat_runs_orchestrator_and_executor_and_persists_context(monkeypatch):
     saved = app.state.store.get_session(session_id)
     assert saved["context"]["active_intent"] == "search_transaction"
     events = app.state.store.list_audit_events(session_id=session_id)
-    assert any(event["event_type"] == "TOOL_EXECUTED" for event in events)
+    event_types = {event["event_type"] for event in events}
+    assert {
+        "INTENT_DETECTED",
+        "TOOL_CALL_STARTED",
+        "TOOL_CALL_SUCCEEDED",
+        "TOOL_EXECUTED",
+        "TRANSACTION_FOUND",
+    }.issubset(event_types)
+    serialized_events = str(events)
+    assert "Покажи последний платёж" not in serialized_events
 
 
 def test_chat_persists_clarification_context_between_messages(monkeypatch):
@@ -161,6 +170,8 @@ def test_chat_persists_clarification_context_between_messages(monkeypatch):
     first_workflow = app.state.store.get_workflow(workflow_id)
     assert first_workflow.session_id == session_id
     assert first_workflow.status == "needs_clarification"
+    first_events = app.state.store.list_audit_events(session_id=session_id)
+    assert any(event["event_type"] == "CLARIFICATION_REQUESTED" for event in first_events)
 
     second = client.post(
         "/api/v1/chat/messages",
@@ -198,3 +209,6 @@ def test_chat_does_not_claim_success_when_banking_adapter_is_unconfigured(monkey
     assert response.json()["status"] == "failed"
     assert response.json()["data"] is None
     assert "не настроен" in response.json()["assistant_message"]
+    events = app.state.store.list_audit_events(session_id=session_id)
+    assert any(event["event_type"] == "TOOL_CALL_STARTED" for event in events)
+    assert any(event["event_type"] == "TOOL_CALL_FAILED" for event in events)
