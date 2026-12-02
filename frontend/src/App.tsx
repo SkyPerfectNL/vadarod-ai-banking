@@ -299,8 +299,8 @@ function App() {
           body: JSON.stringify({ session_id: currentSession, horizon_days: horizonDays }),
         });
         setMessages(previous => [...previous, {
-          id: \`a-\${Date.now()}\`, role: "assistant",
-          text: \`По историческому темпу расходов расчётный остаток через \${horizonDays} дней составит \${formatMoney(forecast.projected_balance, forecast.currency)}. Это оценка, а не гарантированный прогноз.\`,
+          id: `a-${Date.now()}`, role: "assistant",
+          text: `По историческому темпу расходов расчётный остаток через ${horizonDays} дней составит ${formatMoney(forecast.projected_balance, forecast.currency)}. Это оценка, а не гарантированный прогноз.`,
           status: "completed", data: forecast,
         }]);
         return;
@@ -362,15 +362,15 @@ function App() {
         body: JSON.stringify({ session_id: currentSession, source_document_id: source.id }),
       });
       setMessages(previous => [...previous, {
-        id: \`a-\${Date.now()}\`, role: "assistant", status: "awaiting_confirmation",
+        id: `a-${Date.now()}`, role: "assistant", status: "awaiting_confirmation",
         text: "Внутренний черновик сохранён. Проверьте все реквизиты ниже. Его можно отклонить; банковская отправка не выполняется.",
         data: { type: "payment_draft", payment: result.payment },
       }]);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Не удалось создать черновик для проверки.";
       setMessages(previous => [...previous, {
-        id: \`e-\${Date.now()}\`, role: "assistant", status: "failed",
-        text: \`Черновик не создан: \${message}\`,
+        id: `e-${Date.now()}`, role: "assistant", status: "failed",
+        text: `Черновик не создан: ${message}`,
       }]);
     } finally {
       setPaymentBusyId(null);
@@ -381,7 +381,7 @@ function App() {
     if (paymentBusyId) return;
     setPaymentBusyId(paymentId);
     try {
-      const result = await api<{ status: string; message: string }>(\`/api/v1/payments/\${encodeURIComponent(paymentId)}/reject\`, {
+      const result = await api<{ status: string; message: string }>(`/api/v1/payments/${encodeURIComponent(paymentId)}/reject`, {
         method: "POST",
         body: JSON.stringify({ reason: "user_rejected" }),
       });
@@ -393,13 +393,13 @@ function App() {
             ? { ...item, data: { ...item.data, payment: { ...payment, status: result.status } } }
             : item;
         }),
-        { id: \`a-\${Date.now()}\`, role: "assistant", status: "completed", text: result.message },
+        { id: `a-${Date.now()}`, role: "assistant", status: "completed", text: result.message },
       ]);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Не удалось отклонить черновик.";
       setMessages(previous => [...previous, {
-        id: \`e-\${Date.now()}\`, role: "assistant", status: "failed",
-        text: \`Отклонение не выполнено: \${message}\`,
+        id: `e-${Date.now()}`, role: "assistant", status: "failed",
+        text: `Отклонение не выполнено: ${message}`,
       }]);
     } finally {
       setPaymentBusyId(null);
