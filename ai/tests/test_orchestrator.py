@@ -9,7 +9,7 @@ from vadarod_agent import (
     ParsedMessage,
 )
 from vadarod_agent.llm import LLMProviderError
-from vadarod_agent.models import AgentStatus, ToolCall, ToolError, ToolName, ToolResult
+from vadarod_agent.models import AgentResponse, AgentStatus, ToolCall, ToolError, ToolName, ToolResult
 
 
 def _input(message: str, context: AgentContext | None = None) -> AgentInput:
@@ -249,14 +249,13 @@ def test_new_payment_request_asks_for_missing_amount_without_creating_payment() 
     assert all(action.action_type != "call_tool" for action in response.actions)
 
 
-def test_incomplete_transfer_collects_amount_counterparty_and_purpose() -> None:
+def test_incomplete_transfer_collects_required_fields_and_waits_for_confirmation() -> None:
     orchestrator = AgentOrchestrator()
 
     response, context = orchestrator.plan(_input("Переведи денег"))
     assert response.intent is AgentIntent.PREPARE_NEW_PAYMENT
     assert response.status is AgentStatus.NEEDS_CLARIFICATION
     assert context.pending_field == "amount"
-    assert "положительную сумму" in response.assistant_message
 
     response, context = orchestrator.plan(_input("500 BYN", context))
     assert response.status is AgentStatus.NEEDS_CLARIFICATION
@@ -266,15 +265,234 @@ def test_incomplete_transfer_collects_amount_counterparty_and_purpose() -> None:
 
     response, context = orchestrator.plan(_input("ООО Дельта", context))
     assert response.status is AgentStatus.NEEDS_CLARIFICATION
-    assert context.pending_field == "purpose"
+    assert context.pending_field == "account"
     assert context.collected_slots.counterparty == "ООО Дельта"
 
+    response, context = orchestrator.plan(_input("1234", context))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "purpose"
+
     response, context = orchestrator.plan(_input("Оплата поставки", context))
-    assert response.status is AgentStatus.FAILED
+    assert response.status is AgentStatus.AWAITING_CONFIRMATION
+    assert context.payment_confirmation_pending is True
     assert context.pending_field is None
-    assert "ничего не создано и не отправлено" in response.assistant_message.casefold()
     assert all(action.action_type != "call_tool" for action in response.actions)
 
+
+def _payment_confirmation_context() -> tuple[AgentOrchestrator, AgentResponse, AgentContext]:
+    orchestrator = AgentOrchestrator()
+    response, context = orchestrator.plan(_input("Подготовь платёж"))
+    assert response.intent is AgentIntent.PREPARE_NEW_PAYMENT
+    assert context.pending_field == "amount"
+
+    response, context = orchestrator.plan(_input("500 BYN", context))
+    assert context.pending_field == "counterparty"
+    response, context = orchestrator.plan(_input("ООО АСТРА", context))
+    assert context.pending_field == "account"
+    response, context = orchestrator.plan(_input("1234", context))
+    assert context.collected_slots.account == "1234"
+    assert context.pending_field == "purpose"
+    response, context = orchestrator.plan(_input("Оплата по договору №15", context))
+    assert response.status is AgentStatus.AWAITING_CONFIRMATION
+    return orchestrator, response, context
+
+
+def test_new_payment_review_requires_explicit_yes_or_no_before_bank_write():
+    _, response, context = _payment_confirmation_context()
+    assert response.required_fields == ["payment_confirmation"]
+    assert "ООО АСТРА" in response.assistant_message
+    assert "500 BYN" in response.assistant_message
+    assert "•••• 1234" in response.assistant_message
+    assert context.payment_confirmation_pending is True
+    assert context.payment_attempt_id
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_new_payment_creates_draft_only_after_yes_and_approval_is_one_time():
+    orchestrator, _, context = _payment_confirmation_context()
+    response, approved = orchestrator.plan(_input("да", context))
+    call = response.actions[0].tool_call
+    assert response.status is AgentStatus.PROCESSING
+    assert call is not None and call.tool_name is ToolName.CREATE_PAYMENT_DRAFT
+    assert call.tool_call_id == context.payment_attempt_id
+    assert call.arguments["validated_payment"] == {
+        "account_id": "1234",
+        "counterparty": "ООО АСТРА",
+        "amount": "500",
+        "currency": "BYN",
+        "purpose": "Оплата по договору №15",
+    }
+    assert approved.payment_confirmation_pending is False
+
+    repeated, _ = orchestrator.plan(_input("да", approved))
+    assert all(action.action_type != "call_tool" for action in repeated.actions)
+
+
+def test_new_payment_can_cancel_or_wait_on_ambiguous_confirmation():
+    orchestrator, _, context = _payment_confirmation_context()
+    ambiguous, still_pending = orchestrator.plan(_input("может быть", context))
+    assert ambiguous.status is AgentStatus.AWAITING_CONFIRMATION
+    assert still_pending.payment_confirmation_pending is True
+    assert all(action.action_type != "call_tool" for action in ambiguous.actions)
+    cancelled, cleared = orchestrator.plan(_input("нет", still_pending))
+    assert cancelled.status is AgentStatus.COMPLETED
+    assert cleared.payment_attempt_id is None
+    assert all(action.action_type != "call_tool" for action in cancelled.actions)
+
+
+def test_full_iban_is_reduced_to_last_four_digits_before_context_storage():
+    orchestrator = AgentOrchestrator()
+    _, context = orchestrator.plan(_input("Подготовь платёж"))
+    _, context = orchestrator.plan(_input("500 BYN", context))
+    _, context = orchestrator.plan(_input("ООО АСТРА", context))
+    full_iban = "BY69BPSB30121159460179330000"
+    response, context = orchestrator.plan(_input(full_iban, context))
+    assert context.collected_slots.account == "0000"
+    assert full_iban not in str(context.model_dump())
+    assert full_iban not in response.assistant_message
+
+
+
+def test_new_payment_rejects_non_byn_currency_before_confirmation():
+    orchestrator = AgentOrchestrator()
+    _, context = orchestrator.plan(_input("Подготовь платёж"))
+    response, context = orchestrator.plan(_input("500 EUR", context))
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "currency"
+    assert context.collected_slots.currency is None
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_created_draft_result_is_reviewable_but_not_submitted():
+    orchestrator, _, context = _payment_confirmation_context()
+    response, pending = orchestrator.plan(_input("да", context))
+    call = response.actions[0].tool_call
+    result = ToolResult(
+        tool_call_id=call.tool_call_id,
+        tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+        success=True,
+        data={"items": [{
+            "id": "draft_123",
+            "payment_status": "draft",
+            "amount": "500.00",
+            "currency": "BYN",
+            "submitted": False,
+        }]},
+        source_ids=["draft_123"],
+    )
+
+    final, cleared = orchestrator.continue_after_tool_result(_input("да", pending), result)
+
+    assert final.status is AgentStatus.DRAFT_REVIEW_REQUIRED
+    assert final.data["type"] == "payment_draft"
+    assert final.data["payment"]["id"] == "draft_123"
+    assert final.data["payment"]["submitted"] is False
+    assert "подписание и отправка не выполнялись" in final.assistant_message.casefold()
+    assert cleared.payment_attempt_id is None
+    assert cleared.payment_confirmation_pending is False
+
+
+def test_non_retryable_payment_failure_does_not_offer_recovery():
+    orchestrator, _, context = _payment_confirmation_context()
+    response, pending = orchestrator.plan(_input("да", context))
+    call = response.actions[0].tool_call
+    failure = ToolResult(
+        tool_call_id=call.tool_call_id,
+        tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+        success=False,
+        error=ToolError(
+            code="INVALID_AMOUNT",
+            message="Сумма недопустима.",
+            retryable=False,
+        ),
+    )
+
+    failed, cleared = orchestrator.continue_after_tool_result(_input("да", pending), failure)
+
+    assert failed.status is AgentStatus.FAILED
+    assert cleared.payment_retry_pending is False
+    assert cleared.payment_attempt_id is None
+    assert "повторить" not in failed.assistant_message.casefold()
+
+
+def test_retry_after_ambiguous_create_failure_reuses_same_tool_call_id():
+    orchestrator, _, context = _payment_confirmation_context()
+    response, pending = orchestrator.plan(_input("да", context))
+    call = response.actions[0].tool_call
+    failure = ToolResult(
+        tool_call_id=call.tool_call_id,
+        tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+        success=False,
+        error=ToolError(code="BANKING_TIMEOUT", message="Timed out", retryable=True),
+    )
+    failed, retry_context = orchestrator.continue_after_tool_result(_input("да", pending), failure)
+    assert failed.status is AgentStatus.FAILED
+    assert retry_context.payment_retry_pending is True
+    assert retry_context.payment_attempt_id == context.payment_attempt_id
+
+    retry_response, retry_pending = orchestrator.plan(_input("повторить", retry_context))
+    retry_call = retry_response.actions[0].tool_call
+    assert retry_response.status is AgentStatus.PROCESSING
+    assert retry_call is not None and retry_call.tool_call_id == call.tool_call_id
+    assert retry_pending.pending_tool_call_id == call.tool_call_id
+
+
+def test_retry_pending_cannot_be_bypassed_by_a_new_payment_intent():
+    orchestrator, _, context = _payment_confirmation_context()
+    response, pending = orchestrator.plan(_input("да", context))
+    call = response.actions[0].tool_call
+    failure = ToolResult(
+        tool_call_id=call.tool_call_id,
+        tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+        success=False,
+        error=ToolError(code="BANKING_TIMEOUT", message="Timed out", retryable=True),
+    )
+    _, retry_context = orchestrator.continue_after_tool_result(_input("да", pending), failure)
+    blocked, _ = orchestrator.plan(_input("Подготовь новый платёж", retry_context))
+    assert blocked.status is AgentStatus.AWAITING_RECOVERY_DECISION
+    assert blocked.required_fields == ["payment_retry"]
+    assert all(action.action_type != "call_tool" for action in blocked.actions)
+
+
+
+def test_local_persistence_failure_keeps_attempt_recoverable():
+    orchestrator, _, context = _payment_confirmation_context()
+    response, pending = orchestrator.plan(_input("да", context))
+    call = response.actions[0].tool_call
+    failure = ToolResult(
+        tool_call_id=call.tool_call_id,
+        tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+        success=False,
+        error=ToolError(
+            code="PAYMENT_DRAFT_LOCAL_PERSIST_FAILED",
+            message="Локальное сохранение не удалось.",
+            retryable=True,
+        ),
+    )
+
+    failed, retry_context = orchestrator.continue_after_tool_result(
+        _input("да", pending), failure
+    )
+
+    assert failed.status is AgentStatus.FAILED
+    assert retry_context.payment_retry_pending is True
+    assert retry_context.payment_attempt_id == context.payment_attempt_id
+    assert "локально" in failed.assistant_message.casefold()
+
+    declined, still_locked = orchestrator.plan(_input("нет", retry_context))
+    assert declined.status is AgentStatus.AWAITING_RECOVERY_DECISION
+    assert still_locked.payment_retry_pending is True
+    assert still_locked.payment_attempt_id == context.payment_attempt_id
+    assert "не отменяет" in declined.assistant_message.casefold()
+
+    blocked, blocked_context = orchestrator.plan(
+        _input("Подготовь новый платёж", still_locked)
+    )
+    assert blocked.status is AgentStatus.AWAITING_RECOVERY_DECISION
+    assert blocked_context.payment_retry_pending is True
+    assert blocked_context.payment_attempt_id == context.payment_attempt_id
+    assert all(action.action_type != "call_tool" for action in blocked.actions)
 
 def test_negative_payment_amount_requests_correction_before_search() -> None:
     orchestrator = AgentOrchestrator()

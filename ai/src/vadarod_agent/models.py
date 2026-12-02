@@ -38,6 +38,8 @@ class AgentStatus(str, Enum):
     PROCESSING = "processing"
     NEEDS_CLARIFICATION = "needs_clarification"
     AWAITING_CONFIRMATION = "awaiting_confirmation"
+    AWAITING_RECOVERY_DECISION = "awaiting_recovery_decision"
+    DRAFT_REVIEW_REQUIRED = "draft_review_required"
     COMPLETED = "completed"
     FAILED = "failed"
 
@@ -93,6 +95,9 @@ class AgentContext(StrictModel):
     forecast_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     pending_tool_call_id: str | None = Field(default=None, max_length=128)
     pending_tool_name: ToolName | None = None
+    payment_confirmation_pending: bool = False
+    payment_retry_pending: bool = False
+    payment_attempt_id: str | None = Field(default=None, max_length=128)
 
 
 class AgentInput(StrictModel):

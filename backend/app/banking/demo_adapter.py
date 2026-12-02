@@ -207,6 +207,9 @@ class DemoBankingAdapter:
         document = await self.get_document(client_id, document_id)
         return {"id": document["id"], "status": document["status"]}
 
+    async def resolve_payment_details(self, *args, **kwargs) -> dict[str, Any]:
+        raise RuntimeError("The archive-backed demo adapter is read-only; payment details are not exposed.")
+
     async def create_payment_draft(self, *args, **kwargs) -> dict[str, str]:
         raise RuntimeError("The archive-backed demo adapter is read-only; no bank draft was created.")
 

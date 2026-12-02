@@ -72,3 +72,21 @@ def test_registry_exposes_only_tools_for_current_intent() -> None:
     assert ToolName.LIST_ACCOUNTS in names
     assert ToolName.GET_ACCOUNT_BALANCE in names
     assert ToolName.CREATE_PAYMENT_DRAFT not in names
+
+
+def test_registry_allows_create_payment_draft_for_new_payment_intent() -> None:
+    call = ToolRegistry().create_call(
+        ToolName.CREATE_PAYMENT_DRAFT,
+        AgentIntent.PREPARE_NEW_PAYMENT,
+        {
+            "client_id": "synthetic-client-01",
+            "validated_payment": {
+                "account_id": "1234",
+                "counterparty": "ООО АСТРА",
+                "amount": "500",
+                "currency": "BYN",
+                "purpose": "Оплата по договору",
+            },
+        },
+    )
+    assert call.tool_name is ToolName.CREATE_PAYMENT_DRAFT

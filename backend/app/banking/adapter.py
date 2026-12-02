@@ -25,6 +25,9 @@ class BankingMockAdapter(Protocol):
         self, client_id: str, *, doc_type: str, service_type: str,
         customer_creator_id: int, idempotency_key: str
     ) -> dict[str, str]: ...
+    async def resolve_payment_details(
+        self, client_id: str, *, payer_account_reference: str, counterparty_name: str
+    ) -> dict[str, Any]: ...
     async def fill_payment_draft(
         self, client_id: str, document_id: str, *,
         attributes: list[dict[str, Any]], is_favorite: bool | None = None
