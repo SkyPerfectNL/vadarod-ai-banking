@@ -160,6 +160,63 @@ are not returned from the write method. Amounts are positive decimal strings
 with exactly two fractional digits. The upstream service remains authoritative
 for final business validation and document state transitions.
 
+### Backend payment preparation workflow
+
+The organiser's POST/PATCH adapter methods are orchestrated by
+`backend/app/banking/payment_service.py`. The service is callable only through
+the Backend tool executor with a trusted client identity, a persisted session,
+and a validated `validated_payment` object containing exactly
+`account_id`, `counterparty`, `amount`, `currency` and `purpose`.
+
+The workflow is:
+
+1. Validate the amount with `Decimal`, require a positive value with at most
+   two fractional digits, validate the supported currency and mandatory text.
+2. Resolve the payer IBAN against the authenticated client's profile. A full
+   IBAN or a unique four-digit account suffix may identify the account.
+3. Resolve one exact counterparty name from the authenticated client's
+   counterparty directory; require a numeric nine-digit UNP, beneficiary IBAN,
+   bank name and BIC. Ambiguous or incomplete matches fail closed.
+4. Create a `PAYDOCBY` document using POST and a UUID idempotency key derived
+   from the stable Backend tool-call identifier.
+5. Fill the mutable EAV fields using PATCH. No signing or submission call is
+   made.
+6. Persist the normalized review details in SQLite, then move the local
+   payment state to `pending_confirmation` and calculate a version-bound
+   SHA-256 review fingerprint with a bounded expiry.
+
+Required server configuration (never accepted from chat input or an LLM):
+
+- `BANKING_CUSTOMER_CREATOR_ID` — positive int64 creator identity supplied by
+  the organiser.
+- `BANKING_SERVICE_TYPE` — `MOBILE_CLIENT` or `INTERNET_CLIENT`.
+- `BANKING_PAYMENT_TYPE`, `BANKING_PAYMENT_URGENCY`,
+  `BANKING_CHARGES_TYPE` — organiser-issued numeric enum codes.
+- `BANKING_COUNTERPARTY_BANK_COUNTRY_CODE` — organiser-issued three-digit
+  country code.
+- `BANKING_PAYMENT_DRAFT_TTL_MINUTES` — optional, default 15, range 1–60.
+
+The private resolver returns full IBAN/UNP data only to the Backend service.
+Those values appear only in the organiser POST/PATCH payloads and are not
+returned to the agent, persisted locally, or written to audit metadata. SQLite
+stores the payer masked value in both legacy payer-account columns. The
+counterparty account is also masked. A draft returned to the caller includes
+the id, amount, currency, beneficiary name, masked account values, purpose,
+review fingerprint and expiry; it has `submitted=false`.
+
+A timeout or failure after POST may mean that a remote document was created.
+The Backend does not retry POST automatically. It records a sanitized
+`PAYMENT_DRAFT_UPSTREAM_FAILED` audit event and preserves the same
+idempotency key for a retry of the same stable tool call; operator reconciliation
+is required for ambiguous outcomes. If PATCH fails after POST, the document is
+not shown as ready for human review.
+
+The review state is `pending_confirmation`, surfaced to clients as
+`awaiting_confirmation`. This is not bank signing or payment submission. The
+confirm route remains disabled until the organiser's signer/OTP contract and
+human-controlled signing process are separately approved. The archive-backed
+demo adapter refuses this write workflow.
+
 ### Sign and submit — intentionally not callable
 
 The archive documents
