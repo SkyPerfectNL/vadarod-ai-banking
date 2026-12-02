@@ -9,6 +9,9 @@ from app.banking.demo_adapter import DemoBankingAdapter
 from app.main import app
 
 
+CLIENT_ID = "2000000021"
+
+
 class SyncASGITestClient:
     """Small synchronous wrapper without Starlette's deprecated httpx TestClient."""
 
