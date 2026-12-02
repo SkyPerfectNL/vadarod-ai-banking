@@ -30,13 +30,13 @@ const DEMO_CLIENT_ID = env.VITE_VADAROD_DEMO_CLIENT_ID || "100200300";
 async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Content-Type", "application/json");
-  if (DEMO_TOKEN) headers.set("Authorization", \`Bearer \${DEMO_TOKEN}\`);
-  const response = await fetch(\`\${API_BASE}\${path}\`, { ...init, headers });
+  if (DEMO_TOKEN) headers.set("Authorization", `Bearer ${DEMO_TOKEN}`);
+  const response = await fetch(`${API_BASE}${path}`, { ...init, headers });
   let body: Record<string, unknown> = {};
   try { body = await response.json() as Record<string, unknown>; } catch { /* empty response */ }
   if (!response.ok) {
     const error = body.error as { message?: string } | undefined;
-    throw new Error(error?.message || \`Ошибка API: HTTP \${response.status}\`);
+    throw new Error(error?.message || `Ошибка API: HTTP ${response.status}`);
   }
   return body as T;
 }
@@ -46,12 +46,12 @@ function formatMoney(value: number | string, currency = "BYN", signed = false): 
   if (!Number.isFinite(number)) return "—";
   const formatted = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(number));
   const sign = signed ? (number < 0 ? "−" : "+") : "";
-  return \`\${sign}\${formatted} \${currency}\`;
+  return `${sign}${formatted} ${currency}`;
 }
 
 function mapTransaction(item: ApiTransaction, index: number): Transaction {
   const amount = Number(item.amount ?? 0);
-  const date = item.date ? new Date(\`\${item.date}T12:00:00\`) : null;
+  const date = item.date ? new Date(`${item.date}T12:00:00`) : null;
   const dateLabel = date && !Number.isNaN(date.getTime())
     ? new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "short" }).format(date)
     : "Дата не указана";
@@ -61,7 +61,7 @@ function mapTransaction(item: ApiTransaction, index: number): Transaction {
     note: item.purpose || "Банковский документ",
     amount: item.direction === "outflow" ? -Math.abs(amount) : item.direction === "inflow" ? Math.abs(amount) : amount,
     direction: item.direction, status: item.status?.name || "Получено",
-    ref: String(item.id || \`DEMO-\${index + 1}\`),
+    ref: String(item.id || `DEMO-${index + 1}`),
   };
 }
 
@@ -141,7 +141,7 @@ function App() {
     const message = text.trim();
     if (!message || busy) return;
     setQuery("");
-    setMessages(previous => [...previous, { id: \`u-\${Date.now()}\`, role: "user", text: message }]);
+    setMessages(previous => [...previous, { id: `u-${Date.now()}`, role: "user", text: message }]);
     setBusy(true);
     try {
       const currentSession = await ensureSession();
@@ -157,12 +157,12 @@ function App() {
         setTransactions((data.source_documents as ApiTransaction[]).map(mapTransaction));
       }
       setMessages(previous => [...previous, {
-        id: \`a-\${Date.now()}\`, role: "assistant",
+        id: `a-${Date.now()}`, role: "assistant",
         text: result.assistant_message, status: result.status, data,
       }]);
     } catch (error) {
       const messageText = error instanceof Error ? error.message : "Запрос не выполнен.";
-      setMessages(previous => [...previous, { id: \`e-\${Date.now()}\`, role: "assistant", text: \`Не удалось выполнить запрос: \${messageText}\`, status: "failed" }]);
+      setMessages(previous => [...previous, { id: `e-${Date.now()}`, role: "assistant", text: `Не удалось выполнить запрос: ${messageText}`, status: "failed" }]);
       setApiError(messageText);
     } finally { setBusy(false); }
   };
@@ -179,7 +179,7 @@ function App() {
         <button className={view === "analytics" ? "active" : ""} onClick={() => setView("analytics")}>Аналитика</button>
       </nav>
       <div className="od-header-right">
-        <span className={\`od-environment od-connection od-connection--\${apiStatus}\`}><i />{statusLabel(apiStatus)}</span>
+        <span className={`od-environment od-connection od-connection--${apiStatus}`}><i />{statusLabel(apiStatus)}</span>
         <span className="od-avatar">VD</span><span className="od-user">Демо-компания</span>
       </div>
     </header>
@@ -212,10 +212,10 @@ function App() {
             <button disabled={busy || apiStatus !== "ready"} onClick={() => void runQuery("Подготовь повторный платёж поставщику Северный поток")}>Повтор платежа</button>
           </div>
           <div className="od-chat-log" aria-live="polite">
-            {messages.map(item => <article className={\`od-chat-message od-chat-message--\${item.role}\`} key={item.id}>
+            {messages.map(item => <article className={`od-chat-message od-chat-message--${item.role}`} key={item.id}>
               <div className="od-chat-avatar">{item.role === "user" ? "ВЫ" : item.role === "assistant" ? "B" : "i"}</div>
               <div className="od-chat-body">
-                <div className="od-chat-meta">{item.role === "user" ? "ПОЛЬЗОВАТЕЛЬ" : item.role === "assistant" ? "BLACKBOX" : "СИСТЕМА"}{item.status && <span className={\`od-result-status od-result-status--\${item.status}\`}>{item.status}</span>}</div>
+                <div className="od-chat-meta">{item.role === "user" ? "ПОЛЬЗОВАТЕЛЬ" : item.role === "assistant" ? "BLACKBOX" : "СИСТЕМА"}{item.status && <span className={`od-result-status od-result-status--${item.status}`}>{item.status}</span>}</div>
                 <p>{item.text}</p>
                 {item.data && <AgentData data={item.data} />}
               </div>
@@ -332,7 +332,7 @@ function TransactionList({ rows }: { rows: Transaction[] }) {
       <td className="od-date-cell">{row.date}</td>
       <td className="od-party">{row.party}<small>{row.ref}</small></td>
       <td className="od-note-cell">{row.note}</td>
-      <td className={\`od-amount \${row.amount > 0 ? "od-in" : ""}\`}>{formatMoney(row.amount, "BYN", row.direction !== undefined)}</td>
+      <td className={`od-amount ${row.amount > 0 ? "od-in" : ""}`}>{formatMoney(row.amount, "BYN", row.direction !== undefined)}</td>
       <td><span className="od-state">{row.status}</span></td>
     </tr>)}</tbody>
   </table></div>;
@@ -350,7 +350,7 @@ function AnalyticsView({ overview }: { overview: Overview | null }) {
       <div className="od-section-head"><div><span className="od-overline">ДИНАМИКА ЗА ПОЛГОДА</span><h2>Поступления и расходы</h2></div><span className="od-view-tag">DEMO · 2026</span></div>
       <div className="od-chart-legend"><span><i className="od-legend-income" />Поступления</span><span><i className="od-legend-outcome" />Расходы</span></div>
       <div className="od-bars">{bars.map((bar, index) => <div className="od-bar-group" key={bar.label}>
-        <div className="od-bar-pair"><span className="od-bar od-bar-income" style={{ height: \`\${bar.income}%\`, animationDelay: \`\${index * 0.07}s\` }} /><span className="od-bar od-bar-outcome" style={{ height: \`\${bar.outcome}%\`, animationDelay: \`\${index * 0.07 + 0.08}s\` }} /></div>
+        <div className="od-bar-pair"><span className="od-bar od-bar-income" style={{ height: `${bar.income}%`, animationDelay: `${index * 0.07}s` }} /><span className="od-bar od-bar-outcome" style={{ height: `${bar.outcome}%`, animationDelay: `${index * 0.07 + 0.08}s` }} /></div>
         <small>{bar.label}</small>
       </div>)}</div>
       <p className="od-chart-footnote">Динамика на этом экране иллюстративная. Карточки показателей и журнал операций загружаются из локального demo API.</p>

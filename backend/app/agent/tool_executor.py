@@ -50,7 +50,8 @@ def _normalize_adapter_items(tool_name: ToolName, items: Any) -> list[dict[str, 
             "counterparty_id", "name", "unp_masked", "account_masked", "bank", "bic", "client_id"
         },
         ToolName.SEARCH_DOCUMENTS: {
-            "id", "docType", "date", "amount", "currency", "counterparty_name", "purpose", "status"
+            "id", "docType", "date", "amount", "currency", "counterparty_name",
+            "purpose", "status", "direction", "included_in_forecast"
         },
         ToolName.GET_DOCUMENT: {
             "id", "docType", "date", "amount", "currency", "counterparty_name", "purpose", "status"
@@ -68,6 +69,16 @@ def _normalize_adapter_items(tool_name: ToolName, items: Any) -> list[dict[str, 
         for key in allowed:
             value = item.get(key)
             if value is None:
+                continue
+            if key == "direction":
+                if value not in {"inflow", "outflow"}:
+                    raise TypeError("Banking adapter returned an invalid direction")
+                row[key] = value
+                continue
+            if key == "included_in_forecast":
+                if type(value) is not bool:
+                    raise TypeError("Banking adapter returned an invalid forecast inclusion flag")
+                row[key] = value
                 continue
             if key == "currency" and isinstance(value, dict):
                 nested = {k: value[k] for k in ("code", "alphaCode") if k in value}

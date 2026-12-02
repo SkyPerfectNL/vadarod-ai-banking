@@ -39,7 +39,8 @@ def test_search_requests_missing_period_then_uses_plain_clarification_answer() -
     tool_call = second_response.actions[0].tool_call
     assert tool_call is not None
     assert tool_call.tool_name is ToolName.SEARCH_DOCUMENTS
-    assert tool_call.arguments["filters"]["period"] == "за ноябрь"
+    assert tool_call.arguments["filters"]["dateFrom"] == "2026-11-01"
+    assert tool_call.arguments["filters"]["dateTo"] == "2026-11-30"
 
 
 def test_repeat_payment_asks_for_counterparty_and_preserves_intent() -> None:
@@ -157,6 +158,8 @@ def test_async_orchestrator_uses_configured_llm_provider() -> None:
     assert response.status is AgentStatus.PROCESSING
     assert context.collected_slots.period == "za prošli kvartal"
     assert response.actions[0].tool_call.tool_name is ToolName.SEARCH_DOCUMENTS
+    assert response.actions[0].tool_call.arguments["filters"]["dateFrom"] == "2026-07-01"
+    assert response.actions[0].tool_call.arguments["filters"]["dateTo"] == "2026-09-30"
 
 
 def test_async_orchestrator_falls_back_when_llm_provider_fails() -> None:
@@ -204,7 +207,8 @@ def test_excluded_counterparty_is_passed_to_search_tool() -> None:
     call = response.actions[0].tool_call
     assert call is not None
     assert call.arguments["filters"]["exclude_counterparty"] == "ООО Альфа"
-    assert call.arguments["filters"]["period"] == "за октябрь"
+    assert call.arguments["filters"]["dateFrom"] == "2026-10-01"
+    assert call.arguments["filters"]["dateTo"] == "2026-10-31"
 
 
 def test_new_payment_request_is_recognized_but_not_created() -> None:

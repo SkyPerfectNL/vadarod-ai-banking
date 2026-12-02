@@ -81,6 +81,27 @@ def _period_date_range(period: str, today: date | None = None) -> tuple[str, str
             return None
         return (start.isoformat(), end.isoformat()) if start <= end else None
 
+    quarter_match = re.search(r"\b(прошл\w*|этот|следующ\w*)\s+квартал\b", value)
+    if quarter_match:
+        kind = quarter_match.group(1)
+        quarter_index = (current.month - 1) // 3
+        year = current.year
+        if kind.startswith("прошл"):
+            quarter_index -= 1
+        elif kind.startswith("следующ"):
+            quarter_index += 1
+        if quarter_index < 0:
+            quarter_index = 3
+            year -= 1
+        elif quarter_index > 3:
+            quarter_index = 0
+            year += 1
+        start_month = quarter_index * 3 + 1
+        end_month = start_month + 2
+        start = date(year, start_month, 1)
+        end = date(year, end_month, monthrange(year, end_month)[1])
+        return start.isoformat(), end.isoformat()
+
     month_match = re.search(
         r"(?P<month>январ\w*|феврал\w*|март\w*|апрел\w*|ма[йяе]\w*|"
         r"июн\w*|июл\w*|август\w*|сентябр\w*|октябр\w*|ноябр\w*|декабр\w*)"

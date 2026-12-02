@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
-PYTHON_BIN="\${PYTHON_BIN:-python3}"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PYTHON_BIN="${PYTHON_BIN:-python3}"
 
 if ! command -v npm >/dev/null 2>&1; then
   echo "npm not found. Install Node.js 20+ first." >&2
@@ -13,20 +13,20 @@ if [[ ! -d "$ROOT_DIR/frontend/node_modules" ]]; then
   exit 1
 fi
 
-if [[ -z "\${VADAROD_DEMO_TOKEN:-}" ]]; then
+if [[ -z "${VADAROD_DEMO_TOKEN:-}" ]]; then
   VADAROD_DEMO_TOKEN="$("$PYTHON_BIN" -c 'import secrets; print(secrets.token_hex(32))')"
   export VADAROD_DEMO_TOKEN
   echo "Generated an ephemeral local demo token for this run."
 fi
-if [[ "\${#VADAROD_DEMO_TOKEN}" -lt 32 ]]; then
+if [[ "${#VADAROD_DEMO_TOKEN}" -lt 32 ]]; then
   echo "VADAROD_DEMO_TOKEN must be at least 32 characters." >&2
   exit 1
 fi
 
 export APP_ENV=development
 export VADAROD_DEMO_AUTH_ENABLED=true
-export VADAROD_DEMO_CLIENT_ID="\${VADAROD_DEMO_CLIENT_ID:-100200300}"
-export VITE_API_BASE_URL="\${VITE_API_BASE_URL:-http://127.0.0.1:8000}"
+export VADAROD_DEMO_CLIENT_ID="${VADAROD_DEMO_CLIENT_ID:-100200300}"
+export VITE_API_BASE_URL="${VITE_API_BASE_URL:-http://127.0.0.1:8000}"
 export VITE_VADAROD_DEMO_TOKEN="$VADAROD_DEMO_TOKEN"
 export VITE_VADAROD_DEMO_CLIENT_ID="$VADAROD_DEMO_CLIENT_ID"
 
