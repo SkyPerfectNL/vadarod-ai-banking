@@ -72,7 +72,8 @@ def test_what_if_uses_account_balance_and_records_simulation_audit():
     assert body["reserve_status"] == "at_or_above_reserve"
     assert body["banking_state_changed"] is False
     assert "data_source" not in body
-    assert any("Будущие поступления" in item for item in body["assumptions"])\n    assert all("архив" not in item.lower() and "хакатон" not in item.lower() for item in body["assumptions"])
+    assert any("Будущие поступления" in item for item in body["assumptions"])
+    assert all("архив" not in item.lower() and "хакатон" not in item.lower() for item in body["assumptions"])
     assert "BY02BPSB30121962750139330011" not in response.text
 
     events = app.state.store.list_audit_events(session_id=session_id)
