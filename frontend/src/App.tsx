@@ -54,25 +54,24 @@ function parseWhatIfExpense(
   message: string,
   defaultCurrency: string,
 ): { amount: string; currency: string; reserve: string | null } | null {
-  // JavaScript's \\w is ASCII-only. Russian verb endings therefore need
-  // explicit Cyrillic ranges, otherwise "потратим ещё 20 000 BYN" is missed.
+  // JavaScript's \w is ASCII-only. Russian verb endings need explicit Cyrillic ranges.
   const expenseVerb = "(?:потрат[а-яё]*|расход[а-яё]*|спис[а-яё]*|добав[а-яё]*)";
   const isScenarioQuestion = /(?:что будет|если|что изменится|смогу ли|хватит ли)/i.test(message)
     && new RegExp(expenseVerb, "i").test(message);
   const isNegated = new RegExp("\\bне\\s+" + expenseVerb, "i").test(message);
-  const hasAmbiguousRuble = /\\bруб[а-яё]*/i.test(message)
+  const hasAmbiguousRuble = /\bруб[а-яё]*/i.test(message)
     && !/(?:BYN|EUR|USD|RUB|белорусск[а-яё]*|российск[а-яё]*)/i.test(message);
   if (!isScenarioQuestion || isNegated || hasAmbiguousRuble) return null;
 
   const match = new RegExp(
-    expenseVerb + "\\s+(?:ещ[а-яё]*\\s+)?(?<amount>\\d[\\d \\u00a0]*(?:[,.]\\d{1,2})?)\\s*" +
+    expenseVerb + "\\s+(?:ещ[а-яё]*\\s+)?(?<amount>\\d[\\d \u00a0]*(?:[,.]\\d{1,2})?)\\s*" +
     "(?<currency>BYN|EUR|USD|RUB|белорусск[а-яё]*\\s+руб[а-яё]*|российск[а-яё]*\\s+руб[а-яё]*|евро|доллар[а-яё]*)?",
     "i",
   ).exec(message);
   if (!match?.groups?.amount) return null;
 
-  const amount = match.groups.amount.replace(/[ \\u00a0]/g, "").replace(",", ".");
-  if (!/^\\d+(?:\\.\\d{1,2})?$/.test(amount) || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+  const amount = match.groups.amount.replace(/[ \u00a0]/g, "").replace(",", ".");
+  if (!/^\d+(?:\.\d{1,2})?$/.test(amount) || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
     return null;
   }
 
@@ -83,9 +82,9 @@ function parseWhatIfExpense(
   else if (rawCurrency === "ЕВРО") currency = "EUR";
   else if (rawCurrency.startsWith("ДОЛЛАР")) currency = "USD";
 
-  const reserveMatch = /(?:резерв|минимальный остаток)\\s*(?:не ниже|в размере|:)?\\s*(?<reserve>\\d[\\d \\u00a0]*(?:[,.]\\d{1,2})?)\\s*(?<reserveCurrency>BYN|EUR|USD|RUB|белорусск[а-яё]*\\s+руб[а-яё]*|российск[а-яё]*\\s+руб[а-яё]*|евро|доллар[а-яё]*)?/i.exec(message);
+  const reserveMatch = /(?:резерв|минимальный остаток)\s*(?:не ниже|в размере|:)?\s*(?<reserve>\d[\d \u00a0]*(?:[,.]\d{1,2})?)\s*(?<reserveCurrency>BYN|EUR|USD|RUB|белорусск[а-яё]*\s+руб[а-яё]*|российск[а-яё]*\s+руб[а-яё]*|евро|доллар[а-яё]*)?/i.exec(message);
   const reserve = reserveMatch?.groups?.reserve
-    ? reserveMatch.groups.reserve.replace(/[ \\u00a0]/g, "").replace(",", ".")
+    ? reserveMatch.groups.reserve.replace(/[ \u00a0]/g, "").replace(",", ".")
     : null;
   const rawReserveCurrency = reserveMatch?.groups?.reserveCurrency?.toUpperCase();
   const reserveCurrency = rawReserveCurrency?.startsWith("БЕЛОРУССК")
@@ -98,7 +97,7 @@ function parseWhatIfExpense(
           ? "USD"
           : rawReserveCurrency;
   if (
-    (reserve !== null && (!/^\\d+(?:\\.\\d{1,2})?$/.test(reserve) || !Number.isFinite(Number(reserve))))
+    (reserve !== null && (!/^\d+(?:\.\d{1,2})?$/.test(reserve) || !Number.isFinite(Number(reserve))))
     || (reserveCurrency !== undefined && reserveCurrency !== currency)
   ) {
     return null;
