@@ -350,16 +350,10 @@ class AgentOrchestrator:
                 )
                 return self._payment_draft_tool_response(payload, retry_context)
             if answer in {"нет", "отмена", "отмени", "не надо", "стоп", "cancel", "no"}:
-                cancelled = previous.model_copy(
-                    update={
-                        "payment_retry_pending": False,
-                        "payment_attempt_id": None,
-                        "pending_question": None,
-                    }
-                )
-                return self._reply(
-                    payload, cancelled, AgentIntent.PREPARE_NEW_PAYMENT, AgentStatus.COMPLETED,
-                    "Повтор отменён. Состояние предыдущего банковского запроса не подтверждено; перед новой оплатой проверьте список черновиков.",
+                return self._payment_retry_response(
+                    payload,
+                    previous,
+                    declined=True,
                 )
             return self._payment_retry_response(payload, previous)
 
@@ -672,11 +666,22 @@ class AgentOrchestrator:
                     }
                 )
                 if retryable:
+                    if tool_result.error and tool_result.error.code == "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED":
+                        recovery_message = (
+                            "Банк подтвердил создание и заполнение черновика, но Backend не смог сохранить его локально. "
+                            "Документ мог уже существовать в банке. Не начинайте новый платёж. Ответьте «повторить», "
+                            "чтобы восстановить тот же документ с прежним ключом идемпотентности, или дождитесь сверки оператором. "
+                            "Подписание и отправка не выполнялись."
+                        )
+                    else:
+                        recovery_message = (
+                            "Backend не подтвердил результат создания черновика. Не начинайте новый платёж. "
+                            "Ответьте «повторить», чтобы восстановить результат с тем же ключом идемпотентности, "
+                            "или дождитесь сверки оператором. Отказ от повтора не отменяет возможный запрос в банк. "
+                            "Подписание и отправка не выполнялись."
+                        )
                     return self._reply(
-                        payload, retry_context, intent, AgentStatus.FAILED,
-                        "Backend не подтвердил результат создания черновика. Не начинайте новый платёж. "
-                        + "Ответьте «повторить», чтобы восстановить результат с тем же ключом идемпотентности, "
-                        + "или «нет», чтобы отменить восстановление. Подписание и отправка не выполнялись.",
+                        payload, retry_context, intent, AgentStatus.FAILED, recovery_message
                     )
                 return self._reply(
                     payload, retry_context, intent, AgentStatus.FAILED,
@@ -727,7 +732,7 @@ class AgentOrchestrator:
             response = AgentResponse(
                 session_id=payload.session_id,
                 request_id=payload.request_id,
-                status=AgentStatus.AWAITING_CONFIRMATION,
+                status=AgentStatus.DRAFT_REVIEW_REQUIRED,
                 assistant_message="Черновик создан. Проверьте реквизиты в защищённом интерфейсе; подписание и отправка не выполнялись.",
                 intent=intent,
                 slots=completed_context.collected_slots,
@@ -1211,17 +1216,26 @@ class AgentOrchestrator:
     def _payment_retry_response(
         payload: AgentInput,
         context: AgentContext,
+        *,
+        declined: bool = False,
     ) -> tuple[AgentResponse, AgentContext]:
-        question = (
-            "Банк не подтвердил результат предыдущего запроса. Не начинайте новый платёж. "
-            "Чтобы безопасно восстановить результат с прежним ключом идемпотентности, "
-            "ответьте «повторить». Чтобы отменить восстановление, ответьте «нет»."
+        prefix = (
+            "Отказ от повтора принят, но это не отменяет возможный банковский запрос. "
+            "Неопределённая операция остаётся заблокированной; новая оплата недоступна до восстановления "
+            "по прежнему ключу или сверки оператором. "
+            if declined else ""
         )
-        next_context = context.model_copy(update={"pending_question": question, "workflow_id": None})
+        question = (
+            prefix
+            + "Банк не подтвердил результат предыдущего запроса. Не начинайте новый платёж. "
+            + "Чтобы восстановить тот же результат с прежним ключом идемпотентности, ответьте «повторить». "
+            + "Отказ от повтора не отменяет уже возможное создание документа."
+        )
+        next_context = context.model_copy(update={"pending_question": question})
         response = AgentResponse(
             session_id=payload.session_id,
             request_id=payload.request_id,
-            status=AgentStatus.AWAITING_CONFIRMATION,
+            status=AgentStatus.AWAITING_RECOVERY_DECISION,
             assistant_message=question,
             intent=AgentIntent.PREPARE_NEW_PAYMENT,
             slots=context.collected_slots,
