@@ -610,7 +610,6 @@ function AgentData({ data }: { data: Record<string, unknown> }) {
       <div className="od-preview-row"><span>Назначение</span><strong>{source?.purpose || "—"}</strong></div>
       <div className="od-preview-row"><span>Исходный документ</span><strong>{source?.id || "—"}</strong></div>
       <div className="od-preview-row"><span>Дата документа</span><strong>{source?.date ? source.date.split("-").reverse().join(".") : "—"}</strong></div>
-      <small className="od-data-note">{sourceLabel}. Черновик не создан в банковской системе. Ничего не подтверждено и не отправлено.</small>
     </div>;
   }
   if (data.type === "transactions" && Array.isArray(data.transactions)) {
@@ -645,7 +644,6 @@ function AgentData({ data }: { data: Record<string, unknown> }) {
       <div className="od-preview-row"><span>Документ</span><strong>{item.id || "—"}</strong></div>
       <div className="od-preview-row"><span>Статус</span><strong>{item.status?.name || "—"}</strong></div>
       <small className="od-data-note">Назначение: {item.purpose || "не указано"}</small>
-      <small className="od-data-note">{sourceLabel}</small>
     </div>;
   }
   return null;
