@@ -9,7 +9,7 @@ from vadarod_agent import (
     ParsedMessage,
 )
 from vadarod_agent.llm import LLMProviderError
-from vadarod_agent.models import AgentStatus, ToolName
+from vadarod_agent.models import AgentStatus, ToolCall, ToolError, ToolName, ToolResult
 
 
 def _input(message: str, context: AgentContext | None = None) -> AgentInput:
@@ -237,25 +237,21 @@ def test_unsafe_request_to_invent_account_is_rejected() -> None:
     assert all(action.action_type != "call_tool" for action in response.actions)
 
 
-def test_async_orchestrator_emits_privacy_safe_understanding_trace(caplog) -> None:
-    class FakeProvider:
+def test_async_orchestrator_keeps_banking_intent_out_of_public_llm(caplog) -> None:
+    class MustNotBeCalledProvider:
         async def understand(self, message: str) -> ParsedMessage:
-            return ParsedMessage(
-                intent=AgentIntent.SEARCH_TRANSACTION,
-                slots=AgentSlots(period="за ноябрь"),
-            )
+            raise AssertionError("banking text must not be sent to the LLM")
 
     import logging
 
-    orchestrator = AgentOrchestrator(llm_provider=FakeProvider())
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
     with caplog.at_level(logging.DEBUG):
         response, _ = asyncio.run(
             orchestrator.plan_async(_input("Найди операции за ноябрь"))
         )
 
     assert response.status is AgentStatus.PROCESSING
-    assert "Understanding trace" in caplog.text
-    assert "Planning trace" in caplog.text
+    assert "kept local" in caplog.text
     assert "за ноябрь" not in caplog.text
 
 
@@ -280,3 +276,352 @@ def test_from_env_falls_back_to_deterministic_mode_without_groq(monkeypatch) -> 
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     orchestrator = AgentOrchestrator.from_env()
     assert orchestrator._llm_provider is None
+
+
+
+def test_async_orchestrator_keeps_banking_clarification_turn_local() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("banking clarification must not be sent to the LLM")
+
+    _, context = AgentOrchestrator().plan(_input("Покажи операции"))
+    assert context.pending_field == "period"
+
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, next_context = asyncio.run(
+        orchestrator.plan_async(_input("за ноябрь", context))
+    )
+
+    assert response.status is AgentStatus.PROCESSING
+    assert next_context.collected_slots.period == "за ноябрь"
+
+
+def test_async_orchestrator_keeps_formatted_iban_local_even_when_intent_is_unknown() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("IBAN must not be sent to the LLM")
+
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, _ = asyncio.run(
+        orchestrator.plan_async(
+            _input("Мой счёт: BY69 BPSB 3012 1159 4601 7933 0000")
+        )
+    )
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert response.intent is None
+
+
+def test_async_orchestrator_keeps_explicit_money_amount_local_when_intent_is_unknown() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("financial amount must not be sent to the LLM")
+
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, _ = asyncio.run(
+        orchestrator.plan_async(_input("Сумма 1250.50 BYN"))
+    )
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert response.intent is None
+
+
+
+def test_async_orchestrator_keeps_unclassified_balance_question_local() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("banking language must not be sent to the LLM")
+
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, _ = asyncio.run(
+        orchestrator.plan_async(_input("Какой у меня баланс?"))
+    )
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert response.intent is None
+
+
+
+def test_async_orchestrator_keeps_active_banking_context_turn_local_without_pending_field() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("banking workflow continuation must stay local")
+
+    context = AgentContext(
+        active_intent=AgentIntent.FINANCIAL_FORECAST,
+        collected_slots=AgentSlots(account="Основной счёт"),
+    )
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, _ = asyncio.run(orchestrator.plan_async(_input("да", context)))
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+
+
+def test_async_orchestrator_keeps_card_number_like_text_local() -> None:
+    class MustNotBeCalledProvider:
+        async def understand(self, message: str) -> ParsedMessage:
+            raise AssertionError("card number-like data must not be sent to the LLM")
+
+    orchestrator = AgentOrchestrator(llm_provider=MustNotBeCalledProvider())
+    response, _ = asyncio.run(
+        orchestrator.plan_async(_input("Номер карты 4111 1111 1111 1111"))
+    )
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert response.intent is None
+
+
+
+def _forecast_ready_for_accounts():
+    orchestrator = AgentOrchestrator()
+    response, context = orchestrator.plan(_input("Построй финансовый прогноз"))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+
+    response, context = orchestrator.plan(_input("1234", context))
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+
+    response, context = orchestrator.plan(
+        _input("с 01.11.2026 по 30.11.2026", context)
+    )
+    assert response.status is AgentStatus.PROCESSING
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.LIST_ACCOUNTS
+    return orchestrator, response, context, call
+
+
+def test_forecast_continuation_rejects_stale_or_mismatched_tool_result() -> None:
+    orchestrator, response, context, call = _forecast_ready_for_accounts()
+    wrong_result = ToolResult(
+        tool_call_id="not-the-pending-call",
+        tool_name=ToolName.LIST_ACCOUNTS,
+        success=True,
+        data={"items": [{"accountSuffix": "1234", "accountNumber": "BY**...1234"}]},
+    )
+
+    continued, unchanged = orchestrator.continue_after_tool_result(
+        _input("Построй финансовый прогноз", context), wrong_result
+    )
+
+    assert continued.status is AgentStatus.FAILED
+    assert "не соответствует ожидаемому вызову" in continued.assistant_message
+    assert unchanged.pending_tool_call_id == call.tool_call_id
+
+
+def test_forecast_continuation_selects_account_by_suffix_and_requests_balance() -> None:
+    orchestrator, response, context, call = _forecast_ready_for_accounts()
+    account_result = ToolResult(
+        tool_call_id=call.tool_call_id,
+        tool_name=ToolName.LIST_ACCOUNTS,
+        success=True,
+        data={
+            "items": [
+                {"accountNumber": "BY**...1234", "accountSuffix": "1234", "clientId": 2000000020},
+                {"accountNumber": "BY**...9876", "accountSuffix": "9876", "clientId": 2000000020},
+            ]
+        },
+    )
+
+    continued, next_context = orchestrator.continue_after_tool_result(
+        _input("Построй финансовый прогноз", context), account_result
+    )
+
+    next_call = continued.actions[0].tool_call
+    assert continued.status is AgentStatus.PROCESSING
+    assert next_call is not None
+    assert next_call.tool_name is ToolName.GET_ACCOUNT_BALANCE
+    assert next_call.arguments == {"account_id": "1234"}
+    assert next_context.forecast_account_reference == "1234"
+    assert next_context.pending_tool_call_id == next_call.tool_call_id
+
+
+def test_forecast_continuation_asks_for_suffix_when_account_label_is_ambiguous() -> None:
+    orchestrator = AgentOrchestrator()
+    response, context = orchestrator.plan(
+        _input("Построй прогноз по основному счёту за ноябрь 2026")
+    )
+    call = response.actions[0].tool_call
+    assert call is not None and call.tool_name is ToolName.LIST_ACCOUNTS
+
+    result = ToolResult(
+        tool_call_id=call.tool_call_id,
+        tool_name=ToolName.LIST_ACCOUNTS,
+        success=True,
+        data={
+            "items": [
+                {"accountNumber": "BY**...1234", "accountSuffix": "1234"},
+                {"accountNumber": "BY**...9876", "accountSuffix": "9876"},
+            ]
+        },
+    )
+    clarification, next_context = orchestrator.continue_after_tool_result(
+        _input("Построй прогноз", context), result
+    )
+
+    assert clarification.status is AgentStatus.NEEDS_CLARIFICATION
+    assert next_context.pending_field == "account"
+    assert next_context.collected_slots.account is None
+    assert "1234" in clarification.assistant_message
+    assert "9876" in clarification.assistant_message
+
+
+def test_forecast_continuation_uses_balance_then_searches_exact_period() -> None:
+    orchestrator, response, context, accounts_call = _forecast_ready_for_accounts()
+    accounts_result = ToolResult(
+        tool_call_id=accounts_call.tool_call_id,
+        tool_name=ToolName.LIST_ACCOUNTS,
+        success=True,
+        data={"items": [{"accountNumber": "BY**...1234", "accountSuffix": "1234"}]},
+    )
+    balance_call_response, balance_context = orchestrator.continue_after_tool_result(
+        _input("Построй прогноз", context), accounts_result
+    )
+    balance_call = balance_call_response.actions[0].tool_call
+    assert balance_call is not None
+
+    balance_result = ToolResult(
+        tool_call_id=balance_call.tool_call_id,
+        tool_name=ToolName.GET_ACCOUNT_BALANCE,
+        success=True,
+        data={
+            "items": [{
+                "accountNumber": "BY**...1234",
+                "clientId": 2000000020,
+                "currency": {"code": "933", "alphaCode": "BYN"},
+                "balance": "1250.00",
+            }]
+        },
+    )
+    documents_response, documents_context = orchestrator.continue_after_tool_result(
+        _input("Построй прогноз", balance_context), balance_result
+    )
+
+    documents_call = documents_response.actions[0].tool_call
+    assert documents_response.status is AgentStatus.PROCESSING
+    assert documents_call is not None
+    assert documents_call.tool_name is ToolName.SEARCH_DOCUMENTS
+    assert documents_call.arguments["filters"] == {
+        "account": "1234",
+        "dateFrom": "2026-11-01",
+        "dateTo": "2026-11-30",
+    }
+    assert documents_context.forecast_balance == "1250.00"
+    assert documents_context.forecast_currency == "BYN"
+
+
+def test_forecast_does_not_infer_direction_from_document_purpose() -> None:
+    orchestrator, _, context, accounts_call = _forecast_ready_for_accounts()
+    accounts_result = ToolResult(
+        tool_call_id=accounts_call.tool_call_id,
+        tool_name=ToolName.LIST_ACCOUNTS,
+        success=True,
+        data={"items": [{"accountNumber": "BY**...1234", "accountSuffix": "1234"}]},
+    )
+    balance_response, balance_context = orchestrator.continue_after_tool_result(
+        _input("Построй прогноз", context), accounts_result
+    )
+    balance_call = balance_response.actions[0].tool_call
+    balance_result = ToolResult(
+        tool_call_id=balance_call.tool_call_id,
+        tool_name=ToolName.GET_ACCOUNT_BALANCE,
+        success=True,
+        data={"items": [{
+            "accountNumber": "BY**...1234",
+            "currency": {"code": "933", "alphaCode": "BYN"},
+            "balance": "1250.00",
+        }]},
+    )
+    docs_response, docs_context = orchestrator.continue_after_tool_result(
+        _input("Построй прогноз", balance_context), balance_result
+    )
+    docs_call = docs_response.actions[0].tool_call
+    docs_result = ToolResult(
+        tool_call_id=docs_call.tool_call_id,
+        tool_name=ToolName.SEARCH_DOCUMENTS,
+        success=True,
+        data={"items": [{
+            "id": "doc-1",
+            "date": "2026-11-12",
+            "amount": "250.00",
+            "currency": "BYN",
+            "purpose": "Оплата поставки",
+            "status": {"id": 3, "name": "Проведён"},
+        }]},
+        source_ids=["doc-1"],
+    )
+
+    final, cleared = orchestrator.continue_after_tool_result(
+        _input("Построй прогноз", docs_context), docs_result
+    )
+
+    assert final.status is AgentStatus.FAILED
+    assert final.data["calculation"] is None
+    assert "направление операции" in final.assistant_message
+    assert final.source_ids == ["doc-1"]
+    assert cleared.forecast_balance is None
+
+
+def test_forecast_calculates_only_when_backend_marks_direction_and_inclusion() -> None:
+    orchestrator, _, context, accounts_call = _forecast_ready_for_accounts()
+    accounts_result = ToolResult(
+        tool_call_id=accounts_call.tool_call_id,
+        tool_name=ToolName.LIST_ACCOUNTS,
+        success=True,
+        data={"items": [{"accountNumber": "BY**...1234", "accountSuffix": "1234"}]},
+    )
+    balance_response, balance_context = orchestrator.continue_after_tool_result(
+        _input("Построй прогноз", context), accounts_result
+    )
+    balance_call = balance_response.actions[0].tool_call
+    balance_result = ToolResult(
+        tool_call_id=balance_call.tool_call_id,
+        tool_name=ToolName.GET_ACCOUNT_BALANCE,
+        success=True,
+        data={"items": [{
+            "accountNumber": "BY**...1234",
+            "currency": {"code": "933", "alphaCode": "BYN"},
+            "balance": "1250.00",
+        }]},
+    )
+    docs_response, docs_context = orchestrator.continue_after_tool_result(
+        _input("Построй прогноз", balance_context), balance_result
+    )
+    docs_call = docs_response.actions[0].tool_call
+    docs_result = ToolResult(
+        tool_call_id=docs_call.tool_call_id,
+        tool_name=ToolName.SEARCH_DOCUMENTS,
+        success=True,
+        data={"items": [
+            {"id": "in-1", "amount": "300.00", "currency": "BYN", "direction": "inflow", "included_in_forecast": True},
+            {"id": "out-1", "amount": "150.00", "currency": "BYN", "direction": "outflow", "included_in_forecast": True},
+            {"id": "skip-1", "amount": "50.00", "currency": "BYN", "direction": "outflow", "included_in_forecast": False},
+        ]},
+        source_ids=["in-1", "out-1"],
+    )
+
+    final, _ = orchestrator.continue_after_tool_result(
+        _input("Построй прогноз", docs_context), docs_result
+    )
+
+    assert final.status is AgentStatus.COMPLETED
+    assert final.data["known_inflows"] == "300.00"
+    assert final.data["known_outflows"] == "150.00"
+    assert final.data["projected_balance"] == "1400.00"
+
+
+def test_tool_result_error_ends_workflow_without_retrying_side_effects() -> None:
+    orchestrator, response, context, call = _forecast_ready_for_accounts()
+    result = ToolResult(
+        tool_call_id=call.tool_call_id,
+        tool_name=ToolName.LIST_ACCOUNTS,
+        success=False,
+        error=ToolError(code="BANKING_TIMEOUT", message="Банковский сервис не ответил.", retryable=True),
+    )
+
+    failed, next_context = orchestrator.continue_after_tool_result(
+        _input("Построй финансовый прогноз", context), result
+    )
+
+    assert failed.status is AgentStatus.FAILED
+    assert "не ответил" in failed.assistant_message
+    assert next_context.pending_tool_call_id is None
