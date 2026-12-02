@@ -233,7 +233,6 @@ class PaymentDraftPreparationService:
                 metadata={
                     "error_code": exc.code,
                     "phase": "fill" if locals().get("document_id") else "create",
-                    "idempotency_key": idem_key,
                 },
             )
             # Never retry POST automatically: after a timeout the bank may have
@@ -262,50 +261,78 @@ class PaymentDraftPreparationService:
 
         expires_at = (now + timedelta(minutes=settings["ttl_minutes"])).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         try:
-            self._store.create_payment_draft(
-                payment_id=document_id,
-                session_id=session_id,
-                client_id=client_id,
-                # The legacy field is intentionally populated with the masked value.
-                # Full IBANs must not be persisted in SQLite.
-                payer_account_id=payer_masked,
-                payer_account_masked=payer_masked,
-                counterparty_id=cp_id,
-                counterparty_name=cp_name,
-                counterparty_account_masked=cp_masked,
-                amount=payment["amount"],
-                currency=payment["currency"],
-                purpose=payment["purpose"],
-                expires_at=expires_at,
-                request_id=request_id,
-                actor="backend",
-            )
-        except StoreConflict:
-            # An upstream idempotent replay may return the same document id. Reuse
-            # the matching local draft, but never attach it to another session.
             try:
-                existing = self._store.get_payment_draft(document_id)
-            except StoreNotFound:
-                raise
-            if (
-                existing.session_id != session_id
-                or existing.client_id != client_id
-                or existing.amount != payment["amount"]
-                or existing.currency != payment["currency"]
-                or existing.purpose != payment["purpose"]
-                or existing.payer_account_masked != payer_masked
-                or existing.counterparty_id != cp_id
-            ):
-                raise BankingApiError(409, "PAYMENT_DRAFT_CONFLICT", "Черновик уже существует с другими реквизитами.")
-        draft = self._store.get_payment_draft(document_id)
-        if draft.status == "draft":
-            draft = self._store.mark_pending_confirmation(
-                document_id,
-                request_id=request_id,
-                actor="backend",
-            )
-        elif draft.status != "pending_confirmation":
-            raise BankingApiError(409, "PAYMENT_DRAFT_STATE_CONFLICT", "Черновик уже нельзя отправить на проверку.")
+                self._store.create_payment_draft(
+                    payment_id=document_id,
+                    session_id=session_id,
+                    client_id=client_id,
+                    # The legacy field is intentionally populated with the masked value.
+                    # Full IBANs must not be persisted in SQLite.
+                    payer_account_id=payer_masked,
+                    payer_account_masked=payer_masked,
+                    counterparty_id=cp_id,
+                    counterparty_name=cp_name,
+                    counterparty_account_masked=cp_masked,
+                    amount=payment["amount"],
+                    currency=payment["currency"],
+                    purpose=payment["purpose"],
+                    expires_at=expires_at,
+                    request_id=request_id,
+                    actor="backend",
+                )
+            except StoreConflict:
+                # An upstream idempotent replay may return the same document id. Reuse
+                # the matching local draft, but never attach it to another session.
+                try:
+                    existing = self._store.get_payment_draft(document_id)
+                except StoreNotFound as exc:
+                    raise BankingApiError(
+                        409,
+                        "PAYMENT_DRAFT_CONFLICT",
+                        "Банковский черновик существует, но локальная запись не найдена.",
+                    ) from exc
+                if (
+                    existing.session_id != session_id
+                    or existing.client_id != client_id
+                    or existing.amount != payment["amount"]
+                    or existing.currency != payment["currency"]
+                    or existing.purpose != payment["purpose"]
+                    or existing.payer_account_masked != payer_masked
+                    or existing.counterparty_id != cp_id
+                ):
+                    raise BankingApiError(409, "PAYMENT_DRAFT_CONFLICT", "Черновик уже существует с другими реквизитами.")
+            draft = self._store.get_payment_draft(document_id)
+            if draft.status == "draft":
+                draft = self._store.mark_pending_confirmation(
+                    document_id,
+                    request_id=request_id,
+                    actor="backend",
+                )
+            elif draft.status != "pending_confirmation":
+                raise BankingApiError(409, "PAYMENT_DRAFT_STATE_CONFLICT", "Черновик уже нельзя отправить на проверку.")
+        except BankingApiError:
+            raise
+        except Exception as exc:
+            try:
+                self._store.append_audit_event(
+                    request_id=request_id,
+                    session_id=session_id,
+                    event_type="PAYMENT_DRAFT_LOCAL_PERSIST_FAILED",
+                    actor="backend",
+                    outcome="failed",
+                    resource_id=document_id,
+                    metadata={"error_code": "LOCAL_PERSISTENCE_FAILURE"},
+                )
+            except Exception:
+                # Do not mask the safe API error if SQLite is itself unavailable.
+                pass
+            raise BankingApiError(
+                503,
+                "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED",
+                "Банковский черновик подготовлен, но Backend не смог сохранить его для проверки. Не повторяйте создание; требуется сверка по номеру документа.",
+                retryable=False,
+            ) from exc
+
         return self._to_safe_payload(draft)
 
     @staticmethod
