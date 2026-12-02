@@ -113,7 +113,14 @@ class PaymentDraftPreparationService:
             raise BankingApiError(422, "INVALID_AMOUNT", "Сумма платежа некорректна.") from exc
         if not amount.is_finite() or amount <= 0 or amount.as_tuple().exponent < -2:
             raise BankingApiError(422, "INVALID_AMOUNT", "Сумма должна быть положительной и содержать не более двух знаков после запятой.")
-        amount_text = format(amount.quantize(Decimal("0.01")), ".2f")
+        try:
+            amount_text = format(amount.quantize(Decimal("0.01")), ".2f")
+        except (InvalidOperation, OverflowError, ValueError) as exc:
+            raise BankingApiError(
+                422,
+                "INVALID_AMOUNT",
+                "Сумма платежа не поддерживается банковским форматом.",
+            ) from exc
         return {
             "account_id": account.strip().upper(),
             "counterparty": counterparty.strip(),
