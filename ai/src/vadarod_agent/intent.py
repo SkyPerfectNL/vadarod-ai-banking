@@ -41,6 +41,9 @@ class IntentRecognizer:
         r"\b(что ты сделал|что было сделано|почему ты это сделал)\b",
         r"\bпоследн\w* действи\w*\b",
     )
+    _WHAT_IF_PATTERNS = (
+        r"\b(?:что будет|что произойдет|что изменится|если|при сценарии|смогу ли|хватит ли)\b.{0,100}\b(?:потрат[а-яё]*|потрач[а-яё]*|трат[а-яё]*|трач[а-яё]*|расход[а-яё]*|спис[а-яё]*|добав[а-яё]*)\b",
+    )
     _FORECAST_PATTERNS = (
         r"\b(?:спрогнозируй|прогнозируй|прогноз\w*|предскажи)\b",
         r"\bхватит ли\b",
@@ -92,6 +95,8 @@ class IntentRecognizer:
             return AgentIntent.PREPARE_NEW_PAYMENT
         if self._matches(text, self._EXPLAIN_PATTERNS):
             return AgentIntent.EXPLAIN_LAST_ACTION
+        if self._matches(text, self._WHAT_IF_PATTERNS):
+            return AgentIntent.WHAT_IF_SIMULATION
         if self._matches(text, self._FORECAST_PATTERNS):
             return AgentIntent.FINANCIAL_FORECAST
         if self._matches(text, self._SEARCH_PATTERNS):

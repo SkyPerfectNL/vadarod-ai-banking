@@ -968,3 +968,94 @@ def test_tool_result_error_ends_workflow_without_retrying_side_effects() -> None
     assert failed.status is AgentStatus.FAILED
     assert "не ответил" in failed.assistant_message
     assert next_context.pending_tool_call_id is None
+
+
+
+def test_what_if_creates_validated_backend_tool_call_with_reserve() -> None:
+    response, context = AgentOrchestrator().plan(
+        _input("Что будет, если потрачу 20 000 BYN, резерв 5 000 BYN?")
+    )
+
+    assert response.intent is AgentIntent.WHAT_IF_SIMULATION
+    assert response.status is AgentStatus.PROCESSING
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.SIMULATE_WHAT_IF
+    assert call.arguments == {
+        "additional_expense": "20000",
+        "currency": "BYN",
+        "reserve_amount": "5000",
+    }
+    assert context.pending_tool_name is ToolName.SIMULATE_WHAT_IF
+
+
+def test_what_if_collects_currency_in_follow_up_turn() -> None:
+    orchestrator = AgentOrchestrator()
+    first, context = orchestrator.plan(_input("Что будет, если потрачу 500?"))
+
+    assert first.status is AgentStatus.NEEDS_CLARIFICATION
+    assert first.intent is AgentIntent.WHAT_IF_SIMULATION
+    assert context.pending_field == "currency"
+    assert context.collected_slots.amount == 500
+
+    second, next_context = orchestrator.plan(_input("BYN", context))
+    call = second.actions[0].tool_call
+    assert second.status is AgentStatus.PROCESSING
+    assert call is not None
+    assert call.tool_name is ToolName.SIMULATE_WHAT_IF
+    assert call.arguments["additional_expense"] == "500"
+    assert call.arguments["currency"] == "BYN"
+    assert next_context.pending_field is None
+
+
+def test_what_if_asks_for_one_amount_when_multiple_amounts_are_present() -> None:
+    orchestrator = AgentOrchestrator()
+    first, context = orchestrator.plan(
+        _input("Что будет, если потрачу 500 BYN и ещё 200 EUR?")
+    )
+
+    assert first.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "amount"
+    assert all(action.action_type != "call_tool" for action in first.actions)
+
+    second, _ = orchestrator.plan(_input("600 BYN", context))
+    call = second.actions[0].tool_call
+    assert second.status is AgentStatus.PROCESSING
+    assert call is not None
+    assert call.arguments["additional_expense"] == "600"
+    assert call.arguments["currency"] == "BYN"
+
+
+def test_what_if_rejects_mismatched_reserve_currency() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Что будет, если потрачу 500 BYN, резерв 100 EUR?")
+    )
+
+    assert response.status is AgentStatus.FAILED
+    assert "Конвертация не выполняется" in response.assistant_message
+    assert all(action.action_type != "call_tool" for action in response.actions)
+
+
+def test_what_if_negated_expense_requests_zero_scenario() -> None:
+    response, _ = AgentOrchestrator().plan(
+        _input("Что будет, если не будем тратить 500 BYN?")
+    )
+
+    assert response.intent is AgentIntent.WHAT_IF_SIMULATION
+    assert response.status is AgentStatus.PROCESSING
+    call = response.actions[0].tool_call
+    assert call is not None
+    assert call.tool_name is ToolName.SIMULATE_WHAT_IF
+    assert call.arguments["additional_expense"] == "0.00"
+    assert call.arguments["currency"] == "BYN"
+
+
+def test_what_if_negative_expense_requires_correction_and_never_calls_tool() -> None:
+    response, context = AgentOrchestrator().plan(
+        _input("Что будет, если потрачу -500 BYN?")
+    )
+
+    assert response.status is AgentStatus.NEEDS_CLARIFICATION
+    assert context.pending_field == "amount"
+    assert "не может быть отрицательной" in response.assistant_message
+    assert all(action.action_type != "call_tool" for action in response.actions)

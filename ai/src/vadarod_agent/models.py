@@ -28,6 +28,7 @@ class AgentIntent(str, Enum):
     PREPARE_REPEAT_PAYMENT = "prepare_repeat_payment"
     PREPARE_NEW_PAYMENT = "prepare_new_payment"
     FINANCIAL_FORECAST = "financial_forecast"
+    WHAT_IF_SIMULATION = "what_if_simulation"
     EXPLAIN_LAST_ACTION = "explain_last_action"
     PAYMENT_SUBMISSION_REQUEST = "payment_submission_request"
     UNSAFE_BANKING_REQUEST = "unsafe_banking_request"
@@ -59,6 +60,7 @@ class ToolName(str, Enum):
     CREATE_PAYMENT_DRAFT = "create_payment_draft"
     FILL_PAYMENT_DRAFT = "fill_payment_draft"
     GET_DOCUMENT_STATUS = "get_document_status"
+    SIMULATE_WHAT_IF = "simulate_what_if"
 
 
 class AgentSlots(StrictModel):
@@ -72,6 +74,10 @@ class AgentSlots(StrictModel):
     account: str | None = Field(default=None, min_length=1, max_length=160)
     purpose: str | None = Field(default=None, min_length=1, max_length=240)
     latest_only: bool | None = None
+    reserve_amount: Decimal | None = Field(default=None, ge=Decimal("0"), max_digits=16, decimal_places=2)
+    reserve_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    amount_ambiguous: bool | None = None
+    no_additional_expense: bool | None = None
 
 
 class AgentContext(StrictModel):

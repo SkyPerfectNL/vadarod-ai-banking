@@ -24,6 +24,9 @@ _CURRENCY_ANSWERS = {
     "usd": "USD",
     "доллар": "USD",
     "доллары": "USD",
+    "rub": "RUB",
+    "российский рубль": "RUB",
+    "российские рубли": "RUB",
 }
 _MONTHS = (
     "январ[ьяе]", "феврал[ьяе]", "март[ае]", "апрел[ьяе]", "ма[йяе]",
@@ -74,6 +77,9 @@ class AgentContextManager:
             answer = self._clarification_answer(pending_field, message)
             if answer is not None:
                 merged_values[pending_field] = answer
+
+        if pending_field == "amount" and parsed.slots.amount is not None:
+            merged_values["amount_ambiguous"] = False
 
         merged_slots = AgentSlots.model_validate(merged_values)
         resolved = getattr(merged_slots, pending_field) is not None
