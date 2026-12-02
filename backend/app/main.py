@@ -76,7 +76,7 @@ else:
         app.state.banking_adapter = BankingMockHttpAdapter.from_env()
     except (KeyError, ValueError):
         app.state.banking_adapter = UnavailableBankingAdapter()
-app.state.tool_executor = ToolExecutor(app.state.banking_adapter)
+app.state.tool_executor = ToolExecutor(app.state.banking_adapter, store=app.state.store)
 app.add_middleware(RequestIdMiddleware)
 cors_origins = [
     origin.strip()
@@ -387,6 +387,8 @@ async def chat(payload: ChatRequest, request: Request):
                 tool_call,
                 intent=current_response.intent,
                 client_id=authenticated_client_id,
+                session_id=payload.session_id,
+                request_id=request_id,
             )
             executed_tool_refs.append(result.tool_call_id)
             result_refs.extend(result.source_ids)
@@ -463,12 +465,21 @@ async def chat(payload: ChatRequest, request: Request):
                 elif tool_name == "get_document_status":
                     response_data = {"type": "document_status", "document": items[0]}
                     assistant_message = "Получил статус документа."
+                elif tool_name == "create_payment_draft":
+                    response_data = {"type": "payment_draft", "payment": items[0]}
+                    assistant_message = (
+                        "Черновик создан и сохранён. Проверьте сумму, получателя и назначение. "
+                        "Подписание и отправка не выполнялись; средства не списаны."
+                    )
+                    response_status = AgentStatus.AWAITING_CONFIRMATION
                 else:
                     response_data = {"type": "accounts", "accounts": items}
                     assistant_message = f"Доступных счетов: {len(items)}."
+                if tool_name != "create_payment_draft":
+                    response_status = AgentStatus.COMPLETED
                 current_response = current_response.model_copy(
                     update={
-                        "status": AgentStatus.COMPLETED,
+                        "status": response_status,
                         "assistant_message": assistant_message,
                         "data": response_data,
                         "source_ids": result.source_ids,
@@ -516,6 +527,8 @@ async def chat(payload: ChatRequest, request: Request):
             workflow_status, current_step = "needs_clarification", "awaiting_user_input"
         elif agent_response.status is AgentStatus.COMPLETED:
             workflow_status, current_step = "completed", "completed"
+        elif agent_response.status is AgentStatus.AWAITING_CONFIRMATION:
+            workflow_status, current_step = "completed", "awaiting_confirmation"
         elif agent_response.status is AgentStatus.FAILED:
             workflow_status, current_step = "failed", "failed"
         else:
