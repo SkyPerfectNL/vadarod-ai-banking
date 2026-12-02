@@ -44,7 +44,7 @@ def _session(client_id: str = CLIENT_ID) -> str:
     return session_id
 
 
-def test_what_if_uses_archive_balance_and_records_simulation_audit():
+def test_what_if_uses_account_balance_and_records_simulation_audit():
     original_adapter = app.state.banking_adapter
     app.state.banking_adapter = DemoBankingAdapter()
     session_id = _session()
@@ -71,8 +71,9 @@ def test_what_if_uses_archive_balance_and_records_simulation_audit():
     assert body["delta"] == "-20000.00"
     assert body["reserve_status"] == "at_or_above_reserve"
     assert body["banking_state_changed"] is False
-    assert "Хакатон.rar" in body["data_source"]
+    assert "data_source" not in body
     assert any("Будущие поступления" in item for item in body["assumptions"])
+    assert all("архив" not in item.lower() and "хакатон" not in item.lower() for item in body["assumptions"])
     assert "BY02BPSB30121962750139330011" not in response.text
 
     events = app.state.store.list_audit_events(session_id=session_id)
@@ -143,7 +144,7 @@ def test_what_if_requires_session_owned_by_authenticated_client():
     assert response.json()["error"]["code"] == "RESOURCE_NOT_FOUND"
 
 
-def test_what_if_rejects_zero_or_negative_expense_before_adapter_call():
+def test_what_if_rejects_negative_expense_before_adapter_call():
     original_adapter = app.state.banking_adapter
     app.state.banking_adapter = DemoBankingAdapter()
     try:
@@ -160,3 +161,31 @@ def test_what_if_rejects_zero_or_negative_expense_before_adapter_call():
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_what_if_accepts_zero_expense_for_negated_scenario():
+    original_adapter = app.state.banking_adapter
+    session_id = _session()
+    app.state.banking_adapter = DemoBankingAdapter()
+    try:
+        response = client.post(
+            "/api/v1/simulations/what-if",
+            json={
+                "session_id": session_id,
+                "additional_expense": "0.00",
+                "currency": "BYN",
+            },
+        )
+    finally:
+        app.state.banking_adapter = original_adapter
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["balance_before"] == "36750.00"
+    assert body["additional_expense"] == "0.00"
+    assert body["balance_after_scenario"] == "36750.00"
+    assert body["delta"] == "0.00"
+    assert body["banking_state_changed"] is False
+    events = app.state.store.list_audit_events(session_id=session_id)
+    event = next(item for item in events if item["event_type"] == "WHAT_IF_SCENARIO_CALCULATED")
+    assert event["metadata"]["scenario_type"] == "no_additional_expense"
