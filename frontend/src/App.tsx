@@ -56,7 +56,10 @@ function parseWhatIfExpense(
 ): { amount: string; currency: string; reserve: string | null } | null {
   const isScenarioQuestion = /(?:что будет|если|что изменится|смогу ли|хватит ли)/i.test(message)
     && /(?:потрат\w*|расход\w*|спис\w*|добав\w*)/i.test(message);
-  if (!isScenarioQuestion) return null;
+  const isNegated = /\bне\s+(?:потрат\w*|расход\w*|спис\w*)/i.test(message);
+  const hasAmbiguousRuble = /\bруб\w*/i.test(message)
+    && !/(?:BYN|EUR|USD|RUB|белорусск\w*|российск\w*)/i.test(message);
+  if (!isScenarioQuestion || isNegated || hasAmbiguousRuble) return null;
 
   const match = /(?:потрат\w*|расход\w*|спис\w*|добав\w*)\s+(?:ещ[её]\s+)?(?<amount>\d[\d \u00a0]*(?:[,.]\d{1,2})?)\s*(?<currency>BYN|EUR|USD|RUB|белорусск\w*\s+руб\w*|российск\w*\s+руб\w*|евро|доллар\w*)?/i.exec(message);
   if (!match?.groups?.amount) return null;
