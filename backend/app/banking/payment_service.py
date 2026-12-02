@@ -367,8 +367,8 @@ class PaymentDraftPreparationService:
             raise BankingApiError(
                 503,
                 "PAYMENT_DRAFT_LOCAL_PERSIST_FAILED",
-                "Банковский черновик подготовлен, но Backend не смог сохранить его для проверки. Не повторяйте создание; требуется сверка по номеру документа.",
-                retryable=False,
+                "Банковский черновик подготовлен, но Backend не смог сохранить его для проверки. Повторите восстановление с тем же запросом; новый документ создаваться не должен.",
+                retryable=True,
             ) from exc
 
         return self._to_safe_payload(draft)
