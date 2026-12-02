@@ -67,6 +67,11 @@ _COUNTERPARTY_PATTERN = re.compile(
     r"(?=\s+\b(?:за|на|с|по|в размере|суммой|период|кроме|исключая)\b|[,;.!?]|$)",
     re.IGNORECASE,
 )
+_LEGAL_FORM_COUNTERPARTY_PATTERN = re.compile(
+    r"\\bпо\\s+(?P<name>(?:ООО|ОАО|ЗАО|ОДО|ИП|ЧУП|УП)\\s+.+?)"
+    r"(?=\\s+\\b(?:за|на|с|в размере|суммой|период|кроме|исключая)\\b|[,;.!?]|$)",
+    re.IGNORECASE,
+)
 _VERB_COUNTERPARTY_PATTERN = re.compile(
     r"\b(?:перевел\w*|перечислил\w*|закинул\w*|заплатил\w*|отправил\w*|оплатил\w*)\s+"
     r"(?:деньги\s+)?(?P<name>.+?)"
@@ -140,6 +145,8 @@ class SlotExtractor:
         counterparty_match = _COUNTERPARTY_PATTERN.search(message)
         if counterparty_match is None:
             counterparty_match = _VERB_COUNTERPARTY_PATTERN.search(message)
+        if counterparty_match is None:
+            counterparty_match = _LEGAL_FORM_COUNTERPARTY_PATTERN.search(message)
 
         counterparty = counterparty_match.group("name").strip() if counterparty_match else None
         exclude_counterparty = (
