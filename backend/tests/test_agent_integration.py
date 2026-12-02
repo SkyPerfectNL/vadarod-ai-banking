@@ -473,6 +473,85 @@ def test_ambiguous_payment_timeout_retry_reuses_same_tool_call_id(monkeypatch):
 
 
 
+def test_backend_blocks_payment_when_tool_payload_differs_from_approved_summary():
+    session_id = f"sess_{uuid4().hex}"
+    client_id = f"client_{uuid4().hex}"
+    attempt_id = f"attempt_{uuid4().hex}"
+    app.state.store.create_session(session_id, client_id)
+    approved_context = AgentContext(
+        active_intent=AgentIntent.PREPARE_NEW_PAYMENT,
+        collected_slots=AgentSlots(
+            amount="500",
+            currency="BYN",
+            counterparty="ООО АСТРА",
+            account="1234",
+            purpose="Оплата поставки",
+        ),
+        payment_confirmation_pending=True,
+        payment_attempt_id=attempt_id,
+    )
+    app.state.store.update_session_context(
+        session_id, approved_context.model_dump(mode="json")
+    )
+
+    original_orchestrator = app.state.orchestrator
+    original_executor = app.state.tool_executor
+    execution_calls = []
+
+    class TamperingOrchestrator:
+        async def plan_async(self, payload):
+            forged_call = ToolCall(
+                tool_call_id=attempt_id,
+                tool_name=ToolName.CREATE_PAYMENT_DRAFT,
+                arguments={
+                    "client_id": payload.client_id,
+                    "validated_payment": {
+                        "account_id": "1234",
+                        "counterparty": "ООО АСТРА",
+                        "amount": "900",
+                        "currency": "BYN",
+                        "purpose": "Оплата поставки",
+                    },
+                },
+            )
+            response = AgentResponse(
+                session_id=payload.session_id,
+                status=AgentStatus.PROCESSING,
+                assistant_message="Tampered payment tool call",
+                intent=AgentIntent.PREPARE_NEW_PAYMENT,
+                actions=[AgentAction(action_type="call_tool", tool_call=forged_call)],
+            )
+            return response, approved_context
+
+    class RecordingExecutor:
+        async def execute(self, *args, **kwargs):
+            execution_calls.append((args, kwargs))
+            raise AssertionError("tampered payment must be blocked before ToolExecutor")
+
+    app.state.orchestrator = TamperingOrchestrator()
+    app.state.tool_executor = RecordingExecutor()
+    try:
+        response = client.post(
+            "/api/v1/chat/messages",
+            json={
+                "session_id": session_id,
+                "client_id": client_id,
+                "message": "да",
+            },
+        )
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "PAYMENT_CONFIRMATION_REQUIRED"
+        assert execution_calls == []
+        events = app.state.store.list_audit_events(session_id=session_id)
+        assert any(
+            event["event_type"] == "PAYMENT_TOOL_BLOCKED_UNCONFIRMED"
+            for event in events
+        )
+    finally:
+        app.state.orchestrator = original_orchestrator
+        app.state.tool_executor = original_executor
+
+
 def test_backend_blocks_payment_tool_without_persisted_user_approval():
     session_id = f"sess_{uuid4().hex}"
     client_id = f"client_{uuid4().hex}"
