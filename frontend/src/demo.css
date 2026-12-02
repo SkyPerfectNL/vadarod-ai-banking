@@ -56,6 +56,32 @@
 .od-metric-card strong{display:block;margin-top:12px;color:#26382d;font-family:"IBM Plex Mono",monospace;font-size:19px;font-weight:500;letter-spacing:-.04em}
 .od-metric-card .od-metric-change,.od-metric-card .od-metric-muted{display:block;margin-top:7px;color:#74867a;font-size:9px}
 .od-metric-card .od-metric-change{color:#397151}
+.od-simulator{padding:22px 24px;background:#fff;border:1px solid #dfe6df}
+.od-simulator-layout{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:22px}
+.od-simulator-form{display:grid;gap:9px;padding:17px;border:1px solid #d9e3da;background:#f7faf7}
+.od-simulator-form label{margin-top:5px;color:#52675a;font-size:10px;font-weight:600}
+.od-simulator-form input{width:100%;height:39px;padding:0 11px;border:1px solid #cbd8ce;background:#fff;color:#20382b;font-family:"IBM Plex Mono",monospace;font-size:13px;outline:none}
+.od-simulator-form input:focus{border-color:#50765d;box-shadow:0 0 0 2px #50765d1c}
+.od-simulator-form>small{color:#718176;font-size:9px;line-height:1.5}
+.od-simulator-form button{height:39px;margin-top:6px;border:1px solid #1e4532;background:#214c37;color:#fff;font-size:10px;font-weight:600;cursor:pointer;transition:background .18s ease,transform .18s ease}
+.od-simulator-form button:hover:not(:disabled){background:#2c6548;transform:translateY(-1px)}
+.od-simulator-form button:disabled{opacity:.5;cursor:not-allowed}
+.od-simulator-explainer{display:flex;flex-direction:column;justify-content:center;gap:12px;padding:19px;border:1px solid #e1e8e1;background:#fbfcfb}
+.od-simulator-explainer>strong{max-width:440px;color:#253b2d;font-size:19px;line-height:1.35;font-weight:500}
+.od-simulator-explainer p{margin:0;color:#6b796e;font-size:10px;line-height:1.65}
+.od-scenario-error{padding:9px 10px;border:1px solid #dfb4aa;background:#fff2ef;color:#9a493c;font-size:9px;line-height:1.5}
+.od-scenario-result{margin-top:20px;padding:17px;border:1px solid #cddbd0;background:#f4f8f4}
+.od-scenario-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:13px}
+.od-scenario-metrics>div{display:flex;flex-direction:column;gap:7px;min-width:0;padding:12px;border:1px solid #dce5dd;background:#fff}
+.od-scenario-metrics small{color:#748378;font-family:"IBM Plex Mono",monospace;font-size:7px;letter-spacing:.06em}
+.od-scenario-metrics strong{color:#243b2c;font-family:"IBM Plex Mono",monospace;font-size:13px;font-weight:500;overflow-wrap:anywhere}
+.od-scenario-metrics strong.od-scenario-negative{color:#ad5548}
+.od-scenario-status{margin-top:12px;padding:11px 12px;border:1px solid #d2dfd5;background:#eaf3ec;color:#315d3e;font-size:10px;line-height:1.5}
+.od-scenario-status--below_reserve{border-color:#dfb4aa;background:#fff1ee;color:#984b40}
+.od-scenario-status--not_configured{border-color:#d7ded8;background:#f7f8f7;color:#66746a}
+.od-scenario-assumptions{margin-top:14px}
+.od-scenario-assumptions>strong{color:#41584a;font-size:10px}
+.od-scenario-assumptions p{margin:7px 0 0;color:#68776c;font-size:9px;line-height:1.5}
 .od-command-form input:disabled{opacity:.55}
 .od-table td{white-space:normal}
 .od-table .od-party{min-width:135px}
@@ -85,4 +111,8 @@
  .od-data-grid{grid-template-columns:1fr 1fr}
  .od-footer{padding:10px 14px;align-items:flex-start;flex-direction:column}
  .od-chat-foot{font-size:6px}
+ .od-simulator{padding:15px 13px}
+ .od-simulator-layout{grid-template-columns:1fr;gap:12px}
+ .od-scenario-metrics{grid-template-columns:1fr 1fr}
+ .od-simulator-explainer>strong{font-size:16px}
 }
