@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from app.agent.tool_executor import ToolExecutor, UnavailableBankingAdapter
 from app.main import app
+from app.storage.sqlite import SQLiteStore
 from vadarod_agent.models import AgentIntent, ToolCall, ToolName
 
 
@@ -134,7 +135,37 @@ def test_chat_runs_orchestrator_and_executor_and_persists_context(monkeypatch):
     saved = app.state.store.get_session(session_id)
     assert saved["context"]["active_intent"] == "search_transaction"
     events = app.state.store.list_audit_events(session_id=session_id)
-    assert any(event["event_type"] == "TOOL_EXECUTED" for event in events)
+    event_types = {event["event_type"] for event in events}
+    assert {
+        "INTENT_DETECTED",
+        "TOOL_CALL_STARTED",
+        "TOOL_CALL_SUCCEEDED",
+        "TOOL_EXECUTED",
+        "TRANSACTION_FOUND",
+    }.issubset(event_types)
+    lifecycle_events = [
+        event for event in events
+        if event["event_type"] in {
+            "INTENT_DETECTED", "TOOL_CALL_STARTED", "TOOL_CALL_SUCCEEDED",
+            "TOOL_EXECUTED", "TRANSACTION_FOUND",
+        }
+    ]
+    assert {event["workflow_id"] for event in lifecycle_events} == {body["workflow_id"]}
+
+    # request_id/session_id/workflow_id are event columns; resource_id is the
+    # stable tool_call_id on every event in the same tool-call lifecycle.
+    started = next(event for event in events if event["event_type"] == "TOOL_CALL_STARTED")
+    tool_call_id = started["resource_id"]
+    assert tool_call_id
+    for event_type in ("TOOL_EXECUTED", "TOOL_CALL_SUCCEEDED"):
+        completed = next(event for event in events if event["event_type"] == event_type)
+        assert completed["resource_id"] == tool_call_id
+        assert completed["request_id"] == started["request_id"]
+        assert completed["session_id"] == started["session_id"]
+        assert completed["workflow_id"] == started["workflow_id"]
+
+    serialized_events = str(events)
+    assert "Покажи последний платёж" not in serialized_events
 
 
 def test_chat_persists_clarification_context_between_messages(monkeypatch):
@@ -161,6 +192,12 @@ def test_chat_persists_clarification_context_between_messages(monkeypatch):
     first_workflow = app.state.store.get_workflow(workflow_id)
     assert first_workflow.session_id == session_id
     assert first_workflow.status == "needs_clarification"
+    first_events = app.state.store.list_audit_events(session_id=session_id)
+    clarification_events = [
+        event for event in first_events
+        if event["event_type"] in {"INTENT_DETECTED", "CLARIFICATION_REQUESTED"}
+    ]
+    assert {event["workflow_id"] for event in clarification_events} == {workflow_id}
 
     second = client.post(
         "/api/v1/chat/messages",
@@ -198,3 +235,46 @@ def test_chat_does_not_claim_success_when_banking_adapter_is_unconfigured(monkey
     assert response.json()["status"] == "failed"
     assert response.json()["data"] is None
     assert "не настроен" in response.json()["assistant_message"]
+    events = app.state.store.list_audit_events(session_id=session_id)
+    assert any(event["event_type"] == "TOOL_CALL_STARTED" for event in events)
+    assert any(event["event_type"] == "TOOL_CALL_FAILED" for event in events)
+
+
+def test_audit_redacts_sensitive_values_even_under_neutral_metadata_keys():
+    store = SQLiteStore(":memory:")
+    session_id = "audit-redaction-session"
+    store.create_session(session_id, "2000000021")
+
+    raw_iban = "BY02BPSB30121962750139330011"
+    raw_unp = "200000107"
+    bearer_token = "testBearerToken_123456789"
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signedpayload"
+    api_key = "ghp_abcdefghijklmnopqrstuvwxyz123456"
+
+    store.append_audit_event(
+        request_id="audit-redaction-request",
+        session_id=session_id,
+        workflow_id="audit-redaction-workflow",
+        event_type="TEST_SENSITIVE_METADATA",
+        actor="test",
+        outcome="recorded",
+        metadata={
+            "description": f"payer={raw_iban}; beneficiary={raw_unp}",
+            "diagnostic": f"Bearer {bearer_token}",
+            "trace": jwt,
+            "provider_message": f"api_key={api_key}",
+            "safe_count": 2,
+        },
+    )
+
+    events = store.list_audit_events(session_id=session_id)
+    serialized = str(events)
+    for secret in (raw_iban, raw_unp, bearer_token, jwt, api_key):
+        assert secret not in serialized
+    assert "[REDACTED_IBAN]" in serialized
+    assert "[REDACTED_UNP]" in serialized
+    assert "Bearer [REDACTED]" in serialized
+    assert "[REDACTED_JWT]" in serialized
+    assert "[REDACTED_SECRET]" in serialized
+    assert events[0]["metadata"]["safe_count"] == 2
+    store.close()
