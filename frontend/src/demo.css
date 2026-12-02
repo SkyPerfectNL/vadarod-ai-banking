@@ -175,3 +175,69 @@
  .od-chat-meta{font-size:9px}
  .od-data-grid strong{font-size:14px}
 }
+
+
+/* Unified banking workspace: readable hierarchy across the entire product. */
+.od-header .od-nav button{font-size:13px;letter-spacing:.01em}
+.od-connection{font-size:10px;letter-spacing:.06em}
+.od-page-head h1{font-size:34px;letter-spacing:-.035em}
+.od-page-head p{font-size:14px;line-height:1.65}
+.od-date{font-size:11px;letter-spacing:.06em}
+.od-overline{font-size:10px;letter-spacing:.1em}
+.od-command-label strong{font-size:16px}
+.od-command-label small{font-size:13px;line-height:1.6}
+.od-command-form{min-height:54px}
+.od-command-form input{font-size:16px}
+.od-command-form button{font-size:13px}
+.od-shortcuts button{font-size:12px;padding:8px 11px}
+.od-shortcuts>span{font-size:10px}
+.od-chat-log{max-height:560px;gap:18px;padding-top:18px}
+.od-chat-message p{font-size:16px;line-height:1.72}
+.od-chat-meta{font-size:10px}
+.od-chat-foot{font-size:9px}
+.od-agent-data{padding:15px 16px}
+.od-data-grid small,.od-data-heading{font-size:11px}
+.od-data-grid strong{font-size:16px}
+.od-data-note{font-size:12px;line-height:1.65}
+.od-inline-result,.od-preview-row{font-size:14px;line-height:1.6}
+.od-inline-result strong,.od-preview-row strong{font-size:14px}
+.od-inline-result-copy>small{font-size:12px;line-height:1.55}
+.od-explain-parameters>small,.od-explain-steps>small,.od-explain-sources>small{font-size:10px}
+.od-explain-step>span,.od-explain-step>strong{font-size:13px;line-height:1.6}
+.od-empty-results>strong{font-size:15px}
+.od-empty-results>small{font-size:13px;line-height:1.65}
+.od-section-head h2{font-size:23px;letter-spacing:-.02em}
+.od-table th{font-size:10px;letter-spacing:.08em}
+.od-table td{font-size:13px;line-height:1.55}
+.od-table .od-party small{font-size:10px}
+.od-balance-value{font-size:34px}
+.od-balance-pair{font-size:13px}
+.od-pending h3{font-size:19px;line-height:1.35}
+.od-pending-party{font-size:14px}
+.od-pending-amount{font-size:25px}
+.od-pending p,.od-note,.od-safety p{font-size:12px;line-height:1.65}
+.od-safety strong{font-size:13px}
+.od-metric-card strong{font-size:24px}
+.od-metric-card .od-metric-change,.od-metric-card .od-metric-muted{font-size:12px;line-height:1.55}
+.od-simulator-form label{font-size:14px}
+.od-simulator-form input{height:46px;font-size:15px}
+.od-simulator-form>small,.od-simulator-explainer p{font-size:13px;line-height:1.65}
+.od-simulator-form button{height:46px;font-size:13px}
+.od-simulator-explainer>strong{font-size:22px}
+.od-scenario-metrics small{font-size:10px}
+.od-scenario-metrics strong{font-size:15px}
+.od-scenario-status{font-size:13px;line-height:1.65}
+.od-scenario-assumptions>strong{font-size:13px}
+.od-scenario-assumptions p{font-size:12px;line-height:1.65}
+.od-list-foot,.od-chart-footnote{font-size:12px;line-height:1.65}
+.od-footer{font-size:11px}
+@media(max-width:680px){
+ .od-page-head h1{font-size:28px}
+ .od-page-head p{font-size:13px}
+ .od-nav button{font-size:11px!important}
+ .od-chat-message p{font-size:15px}
+ .od-chat-log{max-height:500px}
+ .od-section-head h2{font-size:21px}
+ .od-table td{font-size:12px}
+ .od-simulator-explainer>strong{font-size:19px}
+}
