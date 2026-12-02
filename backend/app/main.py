@@ -459,6 +459,7 @@ async def simulate_additional_expense(
             "balance_after_scenario": format(simulated_balance, ".2f"),
             "reserve_amount": format(reserve, ".2f") if reserve is not None else None,
             "reserve_status": reserve_status,
+            "data_source": data_source,
             "banking_state_changed": False,
         },
     )
