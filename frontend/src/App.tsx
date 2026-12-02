@@ -28,7 +28,7 @@ type WhatIfResult = {
   delta: string; reserve_amount: string | null;
   reserve_status: "not_configured" | "below_reserve" | "at_or_above_reserve";
   calculation: string; data_source: string; assumptions: string[];
-  banking_state_changed: boolean;
+  banking_state_changed: boolean; request_id?: string;
 };
 
 const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
@@ -344,7 +344,7 @@ function App() {
           <div className="od-scenario-metrics">
             <div><small>ОСТАТОК ДО</small><strong>{formatMoney(scenarioResult.balance_before, scenarioResult.currency)}</strong></div>
             <div><small>ДОПОЛНИТЕЛЬНАЯ ТРАТА</small><strong className="od-scenario-negative">−{formatMoney(scenarioResult.additional_expense, scenarioResult.currency)}</strong></div>
-            <div><small>ОСТАТОК ПОСЛЕ</small><strong>{formatMoney(scenarioResult.balance_after_scenario, scenarioResult.currency)}</strong></div>
+            <div><small>ОСТАТОК ПОСЛЕ</small><strong>{formatMoney(scenarioResult.balance_after_scenario, scenarioResult.currency, true)}</strong></div>
             <div><small>ЗАДАННЫЙ РЕЗЕРВ</small><strong>{scenarioResult.reserve_amount ? formatMoney(scenarioResult.reserve_amount, scenarioResult.currency) : "Не задан"}</strong></div>
           </div>
           <div className={`od-scenario-status od-scenario-status--${scenarioResult.reserve_status}`}>
