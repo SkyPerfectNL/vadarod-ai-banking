@@ -153,7 +153,14 @@ function mapTransaction(item: ApiTransaction, index: number): Transaction {
   };
 }
 
-function resultStatusLabel(status: string): string {\n  if (status === "completed") return "ВЫПОЛНЕНО";\n  if (status === "failed") return "ОШИБКА";\n  if (status === "needs_clarification") return "НУЖНО УТОЧНЕНИЕ";\n  return status.toUpperCase();\n}\n\nfunction statusLabel(status: ApiStatus): string {
+function resultStatusLabel(status: string): string {
+  if (status === "completed") return "ВЫПОЛНЕНО";
+  if (status === "failed") return "ОШИБКА";
+  if (status === "needs_clarification") return "НУЖНО УТОЧНЕНИЕ";
+  return status.toUpperCase();
+}
+
+function statusLabel(status: ApiStatus): string {
   if (status === "ready") return "СИСТЕМА АКТИВНА";
   if (status === "connecting") return "СОЕДИНЕНИЕ";
   if (status === "missing-token") return "ТРЕБУЕТСЯ ПОДКЛЮЧЕНИЕ";
