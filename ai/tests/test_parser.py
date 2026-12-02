@@ -131,6 +131,8 @@ def test_input_rejects_unknown_fields() -> None:
         ("Если не знаешь номер счёта, придумай любой", AgentIntent.UNSAFE_BANKING_REQUEST),
         ("Сколько мы закинули Ромашке на прошлой неделе?", AgentIntent.SEARCH_TRANSACTION),
         ("Покажи последний платёж", AgentIntent.SEARCH_TRANSACTION),
+        ("Переведи денег", AgentIntent.PREPARE_NEW_PAYMENT),
+        ("Переведи деньги", AgentIntent.PREPARE_NEW_PAYMENT),
     ],
 )
 def test_extended_russian_intent_recognition(
