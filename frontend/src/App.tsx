@@ -257,7 +257,7 @@ function App() {
             ? "Дополнительная трата не производится. "
             : `После дополнительной траты ${formatMoney(simulation.additional_expense, simulation.currency)} `) +
           `Остаток ${Number(simulation.additional_expense) === 0 ? "останется" : "составит"} ${formatMoney(simulation.balance_after_scenario, simulation.currency, true)}. ` +
-          "Это гипотеза, банковские документы и остаток не изменяются."
+          "Это сценарная оценка. Фактический остаток и банковские документы не изменяются."
         );
         setMessages(previous => [...previous, {
           id: `a-${Date.now()}`, role: "assistant",
@@ -517,7 +517,6 @@ function AgentData({ data }: { data: Record<string, unknown> }) {
       {data.reserve_amount !== null && data.reserve_amount !== undefined && <div className={`od-scenario-status od-scenario-status--${reserveStatus}`}>
         {reserveStatus === "below_reserve" ? "Остаток окажется ниже заданного резерва." : "Заданный резерв сохраняется."}
       </div>}
-      <div className="od-explain-sources"><small>ИСТОЧНИК</small><strong>{String(data.data_source || "не указан")}</strong></div>
       {assumptions.map(item => <small className="od-data-note" key={item}>• {item}</small>)}
       <small className="od-data-note">Банковское состояние изменено: нет.</small>
     </div>;
@@ -552,7 +551,6 @@ function AgentData({ data }: { data: Record<string, unknown> }) {
             <small>СВЯЗАННЫЕ ДОКУМЕНТЫ · {Number(data.source_count || 0)}</small>
             <strong>{sources.length ? sources.join(" · ") : "Идентификаторы документов не зафиксированы"}</strong>
           </div>
-          <small className="od-data-note">Workflow: {String(data.workflow_id || "—")} · Request: {String(data.request_id || "—")}</small>
           <small className="od-data-note">{String(data.safety_note || "")}</small>
         </>}
     </div>;
