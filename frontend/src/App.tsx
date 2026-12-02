@@ -102,7 +102,7 @@ function parseWhatIfExpense(
   ) {
     return null;
   }
-  return { amount, currency, reserve };
+  return { amount: isNegated ? "0.00" : amount, currency, reserve };
 }
 
 function recoveryHint(message: string): string {
@@ -175,7 +175,7 @@ function App() {
   const [scenarioError, setScenarioError] = useState("");
   const [scenarioResult, setScenarioResult] = useState<WhatIfResult | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
-    { id: "welcome", role: "assistant", text: "Я BLACKBOX, банковский помощник VADAROD. Могу найти операции, проверить остатки, разобрать историю платежей и подготовить повторный платёж по данным из архива хакатона. Сформулируйте задачу обычным языком." },
+    { id: "welcome", role: "assistant", text: "Я BLACKBOX, финансовый помощник VADAROD. Помогаю анализировать остатки и операции, проверять контрагентов, моделировать финансовые сценарии и подготавливать платёжные документы. Опишите задачу обычным языком." },
   ]);
   const [sessionId, setSessionId] = useState("");
   const sessionRef = useRef("");
@@ -350,7 +350,7 @@ function App() {
       </nav>
       <div className="od-header-right">
         <span className={`od-environment od-connection od-connection--${apiStatus}`}><i />{statusLabel(apiStatus)}</span>
-        <span className="od-avatar">VD</span><span className="od-user">Демо-компания</span>
+        <span className="od-avatar">VD</span><span className="od-user">Финансовый контур</span>
       </div>
     </header>
     <main className="od-main">
@@ -358,9 +358,9 @@ function App() {
         <div>
           <div className="od-overline">BLACKBOX <span>/</span> ИНТЕЛЛЕКТУАЛЬНЫЙ ФИНАНСОВЫЙ КОНТРОЛЬ</div>
           <h1>{view === "desk" ? "Обзор" : view === "activity" ? "Журнал операций" : view === "payments" ? "Платежи" : view === "simulator" ? "Сценарии" : "Аналитика"}</h1>
-          <p>{view === "desk" ? "Финансовая картина компании и AI-помощник." : view === "activity" ? "Движение средств по счёту из архива хакатона." : view === "payments" ? "Проверка платёжных сценариев без отправки в банк." : view === "simulator" ? "Гипотетические изменения остатка на основе проверенных банковских данных." : "История операций и доступные остатки."}</p>
+          <p>{view === "desk" ? "Финансовая картина организации и интеллектуальный помощник." : view === "activity" ? "Контроль движения средств и история банковских документов." : view === "payments" ? "Подготовка и контроль платёжных документов." : view === "simulator" ? "Оценка влияния финансовых решений на доступный остаток." : "Финансовые показатели и история операций."}</p>
         </div>
-        <div className="od-date">{overview?.client.name || "Профиль клиента из архива"}</div>
+        <div className="od-date">ФИНАНСОВЫЙ КОНТУР · {overview?.currency || "BYN"}</div>
       </div>
       {apiError && <div className="od-api-alert"><strong>{apiStatus === "missing-token" ? "Локальный demo не запущен" : "Проблема соединения"}</strong><span>{apiError}</span></div>}
 
@@ -368,7 +368,7 @@ function App() {
         <section className="od-command">
           <div className="od-command-label">
             <div className="od-command-mark">B</div>
-            <div><strong>BLACKBOX · AI банковский агент</strong><small>Запросы выполняются backend-оркестратором. Банковские данные остаются в локальном demo-контуре.</small></div>
+            <div><strong>BLACKBOX · Финансовый помощник</strong><small>Анализ, моделирование и подготовка операций с контролем доступа и подтверждений.</small></div>
           </div>
           <form onSubmit={submit} className="od-command-form">
             <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Например: найди последний платёж поставщику..." disabled={busy || apiStatus !== "ready"} />
