@@ -324,7 +324,15 @@ def test_payment_draft_rejects_foreign_session():
         app.state.banking_adapter = original_adapter
 
 
-def test_historical_run_rate_forecast_returns_numeric_traceable_projection():
+def test_historical_run_rate_forecast_returns_numeric_traceable_projection(monkeypatch):
+    # The archive fixture is a fixed historical snapshot; freeze the API clock so
+    # the rolling 30-day query remains deterministic as calendar time advances.
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 2, tzinfo=timezone.utc)
+
+    monkeypatch.setattr("app.main.datetime", FrozenDateTime)
     original_adapter = app.state.banking_adapter
     app.state.banking_adapter = DemoBankingAdapter(CLIENT_ID)
     session_id = f"sess_{uuid4().hex}"
