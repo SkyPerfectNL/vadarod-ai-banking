@@ -1,47 +1,99 @@
 # VADAROD AI Banking Agent
 
-**Status:** MVP architecture v0.1. **Basis:** official task brief and supplied presentation.
-Build an end-to-end simulation of an AI agent for an individual entrepreneur: natural-language request → mock banking API calls over synthetic data → multi-step workflow → result/draft → explicit human confirmation for payment-changing action → explanation and audit.
+VADAROD is a simulated banking workspace for individual entrepreneurs. It combines a React interface, a FastAPI backend and an AI-assisted workflow engine connected to synthetic banking data.
 
-## MVP scope from the brief
-1. Natural-language chat; ask for missing parameters.
-2. Multi-step API chain; pass one step's result to the next.
-3. Search and explain a specific transaction with date, amount, purpose and source.
-4. Prepare a payment draft; show details; wait for explicit confirmation; stop on rejection or silence.
-5. Numeric financial forecast from balance and known history/upcoming outflows, with assumptions and data gaps.
-6. Handle API errors, empty results, ambiguity and invalid inputs.
-7. Explain data, actions and reasoning.
+The application supports natural-language requests, transaction and document search, historical cash-flow analysis, payment-draft preparation and auditable review workflows. It does not connect to a real bank or move real money.
 
-No real bank sandbox or real-money transfer is provided or required. Use only supplied synthetic data and mock API materials. The MVP excludes multi-banking, voice-only interaction, production bank integration, real customer data and full production auth/roles.
+## Core capabilities
 
-## Safety
-- Never use real customer data.
-- Per the team's organiser clarification, team-generated synthetic data may be sent to the team's chosen LLM provider. Never send real customer data, live account details, credentials, API tokens, signatures or OTPs.
-- Never initiate a payment-changing action without a separate explicit user confirmation.
-- Show full payment details before confirmation.
-- Rejection or silence means no submission.
-- Do not present missing or inferred information as fact.
-- Never commit secrets, tokens, signatures or unnecessary fixture data.
+- Multi-turn chat with clarification and persisted workflow context.
+- Search for accounts, counterparties and historical payment documents.
+- Explain results using returned source data.
+- Calculate indicative balance scenarios from available historical records.
+- Prepare payment information for review, with server-side validation and ownership checks.
+- Record structured activity and audit events.
+- Run a local demonstration using the supplied synthetic dataset.
 
-## Documents
-- ARCHITECTURE.md — components, trust boundaries and workflows.
-- API_CONTRACT.md — frontend/backend contract.
-- API_MOCK_MAPPING.md — organiser mock API transcription and adapter checklist.
-- DATA_MODEL.md — normalized domain model.
-- TASK_ASSIGNMENTS.md — detailed work for all three team members.
-- SECURITY.md — security and confirmation rules.
-- DEMO_SCENARIO.md — judge-facing script.
-- ACCEPTANCE_CHECKLIST.md — acceptance and negative tests.
+## Architecture
 
-## Important source boundary
-The official brief defines behaviour and judging criteria, but not exact HTTP paths, payloads, authentication or enum values. The RAR archive contains separate API documents for balances, clients, counterparties, documents, document creation/filling/signing and statuses. The archive inventory has been inspected, but the DOCX files inside it have not yet been extracted and read. Do not invent endpoint paths or fields. Complete API_MOCK_MAPPING.md from the exact documents before implementing the adapter.
+- `frontend/` — React, TypeScript and Vite application.
+- `backend/` — FastAPI routes, domain services, persistence, security boundaries and banking adapters.
+- `ai/` — intent parsing, conversation context, orchestration and optional LLM provider integration.
+- `docs/` — integration and ownership notes.
+- `scripts/` — local demo launcher.
 
-## Suggested stack (team implementation choice, not organiser requirement)
-React + TypeScript + Vite; Python + FastAPI + Pydantic; SQLite for local prototype state; provider-neutral agent orchestration; isolated mock API adapter; pytest and frontend flow tests.
+The backend is the trusted policy boundary. The frontend does not call banking services directly, and the LLM cannot independently execute arbitrary tools or authorize payment submission.
 
-## Team
-1. Team Lead / Frontend / Speaker.
-2. AI Engineer / Agent Orchestrator.
-3. Backend / Mock API / Security / Audit.
+## Run the local demo
 
-This is v0.1. Decisions not explicitly specified by the brief are labelled as implementation choices or open questions.
+Requirements: Python 3.11+, Node.js 20+ and npm.
+
+From the repository root, install the Python packages and frontend dependencies:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e "./ai"
+pip install -e "./backend[dev]"
+cd frontend && npm install && cd ..
+```
+
+Start the demo:
+
+```bash
+chmod +x scripts/run-demo.sh
+./scripts/run-demo.sh
+```
+
+Open http://127.0.0.1:5173. Stop the processes with Ctrl+C.
+
+The demo uses synthetic records and local authentication intended only for development/demo mode. See [DEMO_QUICKSTART.md](DEMO_QUICKSTART.md) for configuration and example requests.
+
+## Payment safety
+
+- Payment data is validated by the backend and displayed for review.
+- Draft preparation and payment submission are distinct operations.
+- Signing and submission remain disabled in the current demo.
+- Rejection, silence, ambiguous input or an expired/modified review must not submit a payment.
+- The application must never claim that real money was transferred.
+
+Never commit credentials, tokens, signatures, OTPs or real customer data. Use only approved synthetic data. See [SECURITY.md](SECURITY.md).
+
+## Tests
+
+Backend:
+
+```bash
+cd backend
+python -m pytest -q
+```
+
+AI module:
+
+```bash
+cd ai
+python -m pip install -e ".[dev]"
+python -m pytest -q
+```
+
+Frontend production build:
+
+```bash
+cd frontend
+npm install
+npm run build
+```
+
+## Project documentation
+
+- [Architecture](ARCHITECTURE.md)
+- [Frontend/backend API contract](API_CONTRACT.md)
+- [Banking Mock API mapping](API_MOCK_MAPPING.md)
+- [Data model](DATA_MODEL.md)
+- [Security rules](SECURITY.md)
+- [Acceptance checklist](ACCEPTANCE_CHECKLIST.md)
+- [Demo quickstart](DEMO_QUICKSTART.md)
+- [Demo scenario](DEMO_SCENARIO.md)
+- [Frontend specification](FRONTEND_SPEC.md)
+- [Frontend design system](FRONTEND_DESIGN_SYSTEM.md)
+- [Synthetic dataset notes](HACKATHON_DATASET_NOTES.md)
