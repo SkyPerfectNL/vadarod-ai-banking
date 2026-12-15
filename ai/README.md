@@ -1,35 +1,38 @@
 # AI Agent Module
 
-Owner: AI Engineer.
+The AI module provides intent parsing, conversation context and workflow orchestration for VADAROD.
 
-## Current implementation
+## Components
 
-- Deterministic parser for the supported intents and candidate slots.
-- Multi-turn context manager for focused clarification replies.
-- Deterministic orchestrator that emits only allow-listed internal Backend tool calls.
-- `ToolRegistry` checks intent permissions, required/extra arguments and normalized filter values.
-- Provider-neutral async `LLMProvider` interface.
-- Groq Responses API adapter, configured through `GROQ_API_KEY`.
-- Safe fallback to deterministic parsing when the LLM is not configured or provider call/schema validation fails.
+- Deterministic parsing for supported banking intents and candidate slots.
+- Multi-turn context management for clarification and workflow continuity.
+- Orchestration that emits typed, allow-listed Backend tool calls.
+- Tool registry validation for permissions, required arguments and normalized filters.
+- Provider-neutral asynchronous `LLMProvider` interface.
+- Optional Groq Responses API integration for general-language, non-banking prompts.
+- Deterministic fallback when the external provider is unavailable or returns invalid output.
 
-The LLM only interprets the current user message. It does not choose arbitrary tools,
-construct HTTP requests, call banking endpoints, or confirm/sign/submit payments.
-Python orchestration chooses the next action, and Backend validates every tool request.
+Banking intents, financial amounts, account identifiers and other sensitive banking messages remain on the local deterministic path. The external model does not receive banking requests or credentials, call banking endpoints, choose arbitrary tools, or confirm, sign or submit payments. Backend independently validates every tool request.
 
-## Configure Groq
+## Configure the optional Groq provider
 
-Set the API key and optional model:
+Set the API key and, optionally, the model:
 
 ```powershell
 $env:GROQ_API_KEY = "your_groq_api_key"
 $env:GROQ_MODEL = "openai/gpt-oss-20b"
 ```
 
-Optional environment variables:
-- `GROQ_BASE_URL` — defaults to `https://api.groq.com/openai/v1`.
-- `GROQ_TIMEOUT_SECONDS` — request timeout.
+Optional settings:
 
-Install and test from the repository root:
+- `GROQ_BASE_URL` — defaults to `https://api.groq.com/openai/v1`.
+- `GROQ_TIMEOUT_SECONDS` — provider request timeout.
+
+Without `GROQ_API_KEY`, the application uses its deterministic local parser.
+
+## Install and test
+
+From the repository root:
 
 ```powershell
 cd ai
@@ -37,18 +40,15 @@ python -m pip install -e ".[dev]"
 python -m pytest -q
 ```
 
-The Python host creates the configured agent with `AgentOrchestrator.from_env()`
-and calls `await orchestrator.plan_async(agent_input)`. The synchronous `plan()`
-method remains available for deterministic offline tests and fallback.
-
-## Free-tier and data notes
-
-Gemini API offers a free tier for eligible models, including Gemini 3.8 Flash at the time this configuration was added. Free-tier limits and model availability can change; check the current [Gemini API pricing page](https://ai.google.dev/gemini-api/docs/pricing).
-
-Google states that data sent through the free tier may be used to improve its products. Use only team-generated synthetic hackathon data. Never send real customer data, real account details, live credentials, API tokens, signatures or OTPs.
+The Python host can create the configured agent with `AgentOrchestrator.from_env()` and call `await orchestrator.plan_async(agent_input)`. The synchronous `plan()` method is available for deterministic offline execution and tests.
 
 ## Provider extension
 
-Other models/providers can be added by implementing the `LLMProvider` protocol in `llm.py`. Keep the normalized output as `ParsedMessage` and preserve deterministic financial parsing.
+Additional providers can implement the `LLMProvider` protocol in `llm.py`. Preserve the normalized `ParsedMessage` output and deterministic handling of financial data.
 
-Tools may search and prepare drafts, but must never confirm, sign or submit a payment.
+## Security requirements
+
+- Use synthetic data only.
+- Never send customer data, account details, credentials, API tokens, signatures or OTPs to an external model.
+- Keep payment authorization and state validation in Backend.
+- Never expose confirmation, signing or submission as LLM tools.
