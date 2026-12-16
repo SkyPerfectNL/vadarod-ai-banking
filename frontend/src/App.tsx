@@ -697,17 +697,37 @@ function TransactionList({ rows }: { rows: Transaction[] }) {
 
 function AnalyticsView({ overview }: { overview: Overview | null }) {
   const rows = overview?.transactions.map(mapTransaction) ?? [];
-  const completedTotal = rows.reduce((sum, item) => sum + Math.abs(item.amount), 0);
+  const completedDocuments = (overview?.transactions ?? []).filter(item =>
+    item.docType === "PAYDOCBY"
+    && item.status?.name?.trim().toLocaleLowerCase("ru-RU") === "исполнен"
+  );
+  const totalsByCurrency = new Map<string, number>();
+  for (const item of completedDocuments) {
+    const currency = item.currency?.trim().toUpperCase();
+    if (!currency || item.amount == null) continue;
+    const amount = Number(item.amount);
+    if (!Number.isFinite(amount)) continue;
+    totalsByCurrency.set(currency, (totalsByCurrency.get(currency) ?? 0) + Math.abs(amount));
+  }
+  const completedTotal = [...totalsByCurrency.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([currency, amount]) => formatMoney(amount, currency))
+    .join(" · ");
+
   return <div className="od-analytics-view">
     <div className="od-metric-grid">
       <section className="od-metric-card"><span className="od-overline">ПОСТУПЛЕНИЯ</span><strong>—</strong><span className="od-metric-muted">Нет подтверждённых данных</span></section>
-      <section className="od-metric-card"><span className="od-overline">ИСПОЛНЕННЫЕ ПЛАТЕЖИ</span><strong>{formatMoney(completedTotal)}</strong><span className="od-metric-change">По исполненным документам</span></section>
+      <section className="od-metric-card">
+        <span className="od-overline">ИСПОЛНЕННЫЕ ПЛАТЁЖНЫЕ ДОКУМЕНТЫ</span>
+        <strong>{overview ? completedTotal || "—" : "—"}</strong>
+        <span className="od-metric-change">Документов в текущем списке: {completedDocuments.length}</span>
+      </section>
       <section className="od-metric-card"><span className="od-overline">ПЛАНОВЫЕ ДОКУМЕНТЫ</span><strong>{overview?.metrics.planned_documents ?? "—"}</strong><span className="od-metric-muted">Активные документы</span></section>
     </div>
     <section className="od-ledger od-chart-panel">
       <div className="od-section-head"><div><span className="od-overline">ИСТОРИЯ ОПЕРАЦИЙ</span><h2>История платёжных документов</h2></div><span className="od-view-tag">{rows.length} документов</span></div>
       <TransactionList rows={rows} />
-      <p className="od-chart-footnote">В текущем периоде доступны исполненные платёжные поручения. Прогноз денежных потоков строится только при наличии подтверждённых поступлений и плановых обязательств.</p>
+      <p className="od-chart-footnote">Сумма исполненных платёжных поручений учитывает только документы со статусом «Исполнен» и показывает валюты раздельно. В таблице отображается текущий список документов (до 20 записей).</p>
     </section>
   </div>;
 }

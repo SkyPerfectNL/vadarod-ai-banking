@@ -56,7 +56,7 @@ frontend_pid=$!
 echo
 echo "VADAROD local demo: http://127.0.0.1:5173"
 echo "Backend API:        http://127.0.0.1:8000/docs"
-echo "Bank data:          organisers' Hackathon.rar fixtures"
+echo "Bank data:          bundled hackathon fixtures"
 echo "Payment execution:  disabled"
 echo
 wait
