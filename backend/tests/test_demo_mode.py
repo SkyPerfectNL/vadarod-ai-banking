@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from decimal import Decimal
+
 import pytest
 
 from app.banking.demo_adapter import DemoBankingAdapter
@@ -87,8 +89,26 @@ def test_tool_executor_uses_the_archive_adapter_for_all_seven_read_tools():
 
 
 def test_demo_overview_returns_customer_facing_account_summary():
-    overview = DemoBankingAdapter().get_overview(DEFAULT_CLIENT)
+    adapter = DemoBankingAdapter()
+    overview = adapter.get_overview(DEFAULT_CLIENT)
     assert overview["client"] == {"account_suffix": "0011"}
     assert overview["balance"] == "36750.00"
     assert overview["metrics"]["planned_documents"] == 0
     assert "source" not in overview and "source_note" not in overview
+
+    documents = [adapter._normalize_document(item) for item in adapter._client_documents(DEFAULT_CLIENT)]
+    dated = [item["date"] for item in documents if item.get("date")]
+    latest_period = max(dated)[:7]
+    expected_outflows = sum(
+        (
+            Decimal(str(item["amount"]))
+            for item in documents
+            if item.get("date", "").startswith(latest_period)
+            and item.get("docType") == "PAYDOCBY"
+            and item.get("currency") == "BYN"
+            and item.get("status", {}).get("name") == "Исполнен"
+            and item.get("amount") is not None
+        ),
+        Decimal("0"),
+    )
+    assert overview["metrics"]["outflows_month"] == format(expected_outflows, ".2f")

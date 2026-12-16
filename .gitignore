@@ -28,7 +28,7 @@ dist/
 *.log
 logs/
 
-# Supplied synthetic fixtures stay local unless organisers explicitly permit committing them
+# Private organiser archives and local fixture exports
 fixtures/private/
 data/private/
 *.rar

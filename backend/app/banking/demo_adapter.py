@@ -249,7 +249,17 @@ class DemoBankingAdapter:
         dated = [item["date"] for item in normalized if item.get("date")]
         period = max(dated)[:7] if dated else None
         period_docs = [item for item in normalized if period and item.get("date", "").startswith(period)]
-        outflows = sum((Decimal(str(item["amount"])) for item in period_docs if item.get("amount")), Decimal("0"))
+        outflows = sum(
+            (
+                Decimal(str(item["amount"]))
+                for item in period_docs
+                if item.get("docType") == "PAYDOCBY"
+                and item.get("currency") == "BYN"
+                and item.get("status", {}).get("name") == "Исполнен"
+                and item.get("amount") is not None
+            ),
+            Decimal("0"),
+        )
         return {"client": {"account_suffix": suffix},
             "balance": balance, "currency": "BYN",
             "metrics": {"inflows_month": "—", "outflows_month": format(outflows, ".2f"),
